@@ -95,8 +95,9 @@ def build_server(settings: Settings) -> FastMCP:
     answers. There is nothing else it could carry: every tool here reads or
     writes the store.
     """
-    from docir.entry_points.mcp.server import build_mcp_server
+    from docir.entry_points.mcp.server import ServedStore, build_mcp_server
 
+    store = ServedStore.of(settings)
     store_error: DocirError | None = None
     try:
         executor = _executor_for(settings)
@@ -114,6 +115,7 @@ def build_server(settings: Settings) -> FastMCP:
             describe_schema=lambda: _raise(store_error),
             diagnose=lambda: _diagnose(settings, str(store_error)),
             version=__version__,
+            store=store,
             unavailable=str(store_error),
             release_notice=_release_notice(settings),
         )
@@ -122,6 +124,7 @@ def build_server(settings: Settings) -> FastMCP:
         describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
         diagnose=lambda: _diagnose(settings, "", executor),
         version=__version__,
+        store=store,
         release_notice=_release_notice(settings),
     )
 

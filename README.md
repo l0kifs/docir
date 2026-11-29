@@ -283,7 +283,9 @@ claude mcp add docir -- docir mcp serve   # or the same commands as MCP tools
 
 The MCP server ships inside docir — an agent that only speaks MCP could not install an
 extra to reach it. The tools are named `docir_context`, `docir_get`, `docir_add`, … and
-return the same body-less skeletons the CLI does. Transports, the writing skill and which
+return the same body-less skeletons the CLI does. The server's instructions name the
+store it serves and how it was found, and in a git repository with no `.docir/` they —
+and every write tool's result — carry the warning the CLI prints on stderr. Transports, the writing skill and which
 path to choose are in
 [Connect an agent to docir](https://l0kifs.github.io/docir/run-00b9e9f30914.html).
 

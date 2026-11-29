@@ -43,6 +43,13 @@ points at a home directory while you are working in a repo, the docs are going
 somewhere nobody else will see — `docir` also warns on stderr in exactly that
 case. Run `docir init` first.
 
+Over MCP there is no stderr, so the same facts arrive elsewhere: the server's
+instructions open by naming the store and how it was chosen (`flag`, `env`,
+`project` or `global`), `docir_store_status` carries them as `home` and
+`home_origin`, and in that one case the CLI's warning leads the instructions and
+rides on every write tool's result as `warning`. The write still succeeded — stop
+and tell the user before adding project documents there.
+
 ## Migrating existing docs into docir
 
 To restructure a repo's existing markdown (design notes, ADRs, RFCs) into docir,

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frontmatter and run `docir reindex`; batch `get` carries the same text in `missing`. The
   exit code is still 4. When that file was the store's only one, the message used to send the
   reader to `docir reindex` alone, which skipped it again.
+
 - **Document tables print every id whole, at any terminal width** (issue-ae38739a68d4). Below
   about 120 columns the tables of `docir context`, `docir search` and `docir query` shrank the
   id column to `adr…` at 60 columns and `adr-449f9e…` at 100, and `docir get` answers a cut id
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   columns are left out in a fixed order: `score`, `sim`, `type`, `matched section`, `status`,
   then `description`. The id and the title always stay, and a dim line under the table names
   what was left out. The piped JSON is unchanged.
+
 - **An MCP client can tell which store it is using** (issue-29f4b96efdaa). `docir mcp serve`
   named no store anywhere a client looks: its instructions were byte-identical for a project
   store and the global one, `docir_store_status` carried no path, and `docir_add` answered a
@@ -36,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `home_origin`, and every write tool's result carries `store` as the CLI's does. In that
   global-fallback case the CLI's own warning sentence also leads the instructions and rides
   on `docir_store_status` and every write result as `warning`; the write still succeeds.
+
 - **One `docir add` after deleting the index no longer writes two documents**
   (issue-d75df898a99a). With the daemon running, removing `.docir/index.db*` (by hand or
   with `git clean -fdX`) and then running one `docir add` left two identical files under two
@@ -47,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is never sent twice: if the daemon dies mid-command, the command fails naming the daemon
   log. A failed `add` removes the file it wrote, and the docs watcher no longer stops on a
   database error.
+
 - **A forced `--replace-body` no longer erases a hand edit the daemon has already
   re-indexed** (issue-5e61f46f19f8, adr-895bdabdcd6f). The stale-write guard compared the
   file with the index, and the daemon's watcher re-indexes a change within a second, so with
@@ -59,6 +63,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docir reindex`. A `get --section` read does not count. The index gains a column (migration
   `0014`); a document no read or write has touched since the upgrade falls back to the old
   comparison.
+
+- **The embedding drain no longer locks the store for minutes** (issue-88d8fcb20296). A
+  fresh index embedded the whole corpus in one transaction, holding SQLite's write lock
+  through every model inference: about 2m38s for 270 documents, during which any request
+  that needed the lock failed with `database is locked`. Each document is now embedded with
+  no transaction open and written in its own, only if its text did not change while the
+  model ran; a document edited meanwhile stays queued, and a drain that stops keeps every
+  document it finished.
 
 ## [0.30.4] - 2026-10-21
 

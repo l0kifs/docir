@@ -15,8 +15,10 @@ import sys
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 
-from rich.console import Console
+from rich.cells import cell_len
+from rich.console import Console, JustifyMethod
 from rich.panel import Panel
 from rich.table import Table
 
@@ -240,49 +242,134 @@ def render_document(view: Mapping[str, object]) -> None:
 
 
 def render_document_list(views: Sequence[Mapping[str, object]]) -> None:
-    """Render a compact table of documents."""
+    """Render a compact table of documents, every id printed whole.
+
+    The id is the one value a reader carries to the next command (`docir get
+    <id>`), and an id cut short with an ellipsis answers "no document with id"
+    there (issue-ae38739a68d4). So the table is fitted to the console before Rich
+    lays it out: the id column is never wrapped or shrunk, and when the terminal cannot
+    hold every column at a legible width, whole columns are left out in
+    `_NARROW_DROP_ORDER` and named in one dim line under the table.
+    """
     if not views:
         console.print("[dim]no matching documents[/]")
         return
+    columns = _document_columns(views)
+    shown = _fit_columns(columns, console.width)
     table = Table(show_header=True, header_style="bold")
-    table.add_column("id")
-    table.add_column("type")
-    table.add_column("status")
-    table.add_column("title")
-    table.add_column("description", overflow="fold")
-    has_score = any(view.get("score") is not None for view in views)
-    if has_score:
-        table.add_column("score", justify="right")
-    has_similarity = any(view.get("similarity") is not None for view in views)
-    if has_similarity:
-        table.add_column("sim", justify="right")
+    for column in shown:
+        if column.header == "id":
+            table.add_column(column.header, no_wrap=True, min_width=column.needs)
+        elif column.wraps:
+            table.add_column(column.header, overflow="fold")
+        else:
+            table.add_column(column.header, justify=column.justify, no_wrap=True)
+    for index in range(len(views)):
+        table.add_row(*(column.cells[index] for column in shown))
+    console.print(table)
+    hidden = [column.header for column in columns if column not in shown]
+    if hidden:
+        listed = ", ".join(hidden)
+        console.print(
+            f"[dim]hidden at this width: {listed} (widen the terminal, or pass --json)[/]"
+        )
+    _render_traces(views)
+
+
+# What a document table gives up, first to last, when the console cannot hold
+# every column with each id whole. Neither the id nor the title is here: the id
+# is what the next command takes and the title is what says which id to take.
+# The scores go first — rank-derived, and the row order already says the rank —
+# then the type, which the id's prefix usually names; the description, the one
+# column that says more than the title, goes last.
+_NARROW_DROP_ORDER = ("score", "sim", "type", "matched section", "status", "description")
+
+# The narrowest a wrapping column is budgeted at: below it a title or a
+# description folds into a ribbon of three-letter lines, which reads as broken.
+_WRAP_FLOOR = 20
+
+
+@dataclass(frozen=True)
+class _Column:
+    """One column of a document table, with its cells already formatted."""
+
+    header: str
+    cells: tuple[str, ...]
+    wraps: bool = False
+    justify: JustifyMethod = "left"
+
+    @property
+    def needs(self) -> int:
+        """The width this column is budgeted at, padding and borders excluded.
+
+        A fixed column is shown whole or not at all, so it needs its widest
+        cell; a wrapping one gives width up, down to `_WRAP_FLOOR`.
+        """
+        widest = max(cell_len(text) for text in (self.header, *self.cells))
+        return min(widest, _WRAP_FLOOR) if self.wraps else widest
+
+
+def _document_columns(views: Sequence[Mapping[str, object]]) -> list[_Column]:
+    """Every column a document table can carry, the optional ones only when filled."""
+
+    def marked(view: Mapping[str, object]) -> str:
+        marker = " ↗" if view.get("via_graph") else ""
+        marker += " ⚠" if view.get("stale") else ""
+        return str(view["id"]) + marker
+
+    def number(value: object) -> str:
+        return f"{value:.3f}" if isinstance(value, int | float) else "-"
+
+    columns = [
+        _Column("id", tuple(marked(view) for view in views)),
+        _Column("type", tuple(str(view["type"]) for view in views)),
+        _Column("status", tuple(str(view["status"]) for view in views)),
+        _Column("title", tuple(str(view["title"]) for view in views), wraps=True),
+        _Column(
+            "description",
+            tuple(str(view.get("description", "")) for view in views),
+            wraps=True,
+        ),
+    ]
+    if any(view.get("score") is not None for view in views):
+        columns.append(
+            _Column("score", tuple(number(view.get("score")) for view in views), justify="right")
+        )
+    if any(view.get("similarity") is not None for view in views):
+        columns.append(
+            _Column("sim", tuple(number(view.get("similarity")) for view in views), justify="right")
+        )
     # Only when some hit matched through a section: on a corpus of short
     # documents the column would be empty in every row, and a column of dashes
     # reads as a missing feature rather than as "nothing matched that way".
-    has_section = any(view.get("matched_section") for view in views)
-    if has_section:
-        table.add_column("matched section", overflow="fold")
-    for view in views:
-        marker = " ↗" if view.get("via_graph") else ""
-        marker += " ⚠" if view.get("stale") else ""
-        row = [
-            str(view["id"]) + marker,
-            str(view["type"]),
-            str(view["status"]),
-            str(view["title"]),
-            str(view.get("description", "")),
-        ]
-        if has_score:
-            score = view.get("score")
-            row.append(f"{score:.3f}" if isinstance(score, int | float) else "-")
-        if has_similarity:
-            similarity = view.get("similarity")
-            row.append(f"{similarity:.3f}" if isinstance(similarity, int | float) else "-")
-        if has_section:
-            row.append(str(view.get("matched_section") or "-"))
-        table.add_row(*row)
-    console.print(table)
-    _render_traces(views)
+    if any(view.get("matched_section") for view in views):
+        columns.append(
+            _Column(
+                "matched section",
+                tuple(str(view.get("matched_section") or "-") for view in views),
+                wraps=True,
+            )
+        )
+    return columns
+
+
+def _fit_columns(columns: Sequence[_Column], width: int) -> list[_Column]:
+    """The columns that fit ``width``, dropping in `_NARROW_DROP_ORDER` until they do.
+
+    Stops at the id and the title even when those two alone are wider than the
+    console: an id the terminal wraps can still be copied, a truncated one cannot.
+    """
+    shown = list(columns)
+    for header in _NARROW_DROP_ORDER:
+        if _table_width(shown) <= width:
+            break
+        shown = [column for column in shown if column.header != header]
+    return shown
+
+
+def _table_width(columns: Sequence[_Column]) -> int:
+    """Rich's rendered width: each cell padded by one a side, a border either side of each."""
+    return sum(column.needs + 2 for column in columns) + len(columns) + 1
 
 
 def render_tags(tags: Sequence[Mapping[str, object]]) -> None:

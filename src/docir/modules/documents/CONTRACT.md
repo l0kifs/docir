@@ -32,15 +32,25 @@ files and the derived index never disagree.
   heading and everything under it, refuses a `body` passed alongside it rather than ignoring one,
   and resolves a repeated heading to the first
   like every other section operation, so removing the second of two means calling it twice.
-- `DocumentService.get(id) -> DocumentView` — one document in full (with body).
+  `replace_body` needs `force` and raises `StaleWriteError` when the file no longer hashes to
+  the document's acknowledged version — what docir last wrote or returned in full through
+  `get` — falling back to the index's hash when there is none (adr-895bdabdcd6f). No rebuild
+  advances it, so the daemon's watcher re-indexing a hand edit does not clear the refusal; a
+  full `get` does. Every write that returns a `DocumentView` records what it wrote.
+- `DocumentService.get(id, section=None, *, acknowledge=True) -> DocumentView` — one document
+  in full (with body), read from its **file** (the index row only when the file is gone,
+  unparseable or claims another id). A whole read records the version it returned as
+  acknowledged, which is what clears a `replace_body` refusal; a section read records nothing,
+  and `acknowledge=False` is for a reader nobody is looking through (`docir build`). A
+  service built with `acknowledge_reads=False` — a federation peer's — never records.
   Carries `mentions` / `mentioned_by`: the ids this body names and the documents whose bodies
   name it, resolved against the index. Derived, untyped and unauthored, so they sit beside
   `related` rather than in it — a reader must be able to tell an edge somebody wrote from one
   docir inferred. On `get` only: the list paths are skeletons, and the body these were derived
   from is already in this response. `id` may carry a heading as `<id>#<heading>`, the address
   form `get_many` takes; supplying that and `section` together is refused.
-- `DocumentService.get_many([ref]) -> DocumentBatch` — several documents in full, one unit of
-  work. The deep read batched, because process start dominates a docir read
+- `DocumentService.get_many([ref], *, acknowledge=True) -> DocumentBatch` — several documents
+  in full, one unit of work, each read and acknowledged as `get` does. The deep read batched, because process start dominates a docir read
   (issue-9509f9fa3631): five `get` calls are five interpreters, and over MCP five model turns.
   It widens how many bodies one *deep* read may name, never which paths carry a body — the
   skeleton contract is untouched. Each ref is `<id>` or `<id>#<heading>`; order is the

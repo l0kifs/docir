@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A forced `--replace-body` no longer erases a hand edit the daemon has already
+  re-indexed** (issue-5e61f46f19f8, adr-895bdabdcd6f). The stale-write guard compared the
+  file with the index, and the daemon's watcher re-indexes a change within a second, so with
+  the daemon up `docir update <id> --replace-body --force` wiped a paragraph somebody had
+  typed into the file and exited 0. The guard now compares the file with the version docir
+  last wrote or returned in full through `docir get`, which no reindex advances, so the
+  replace is refused with exit 6 in both modes. `docir get` now reads the file rather than
+  the index, so the refetch the error asks for shows the edit and clears the refusal; without
+  the daemon it used to return the version without the edit and the refusal held until a
+  `docir reindex`. A `get --section` read does not count. The index gains a column (migration
+  `0014`); a document no read or write has touched since the upgrade falls back to the old
+  comparison.
+
 ## [0.30.4] - 2026-10-21
 
 ### Fixed

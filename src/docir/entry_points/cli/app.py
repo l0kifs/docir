@@ -36,6 +36,7 @@ from docir.entry_points.composition import (
     initialize_store,
 )
 from docir.entry_points.daemon.cmds import daemon_app
+from docir.entry_points.dispatch import ACKNOWLEDGE_KEY
 from docir.entry_points.federation import LOCAL_ONLY_KEY
 from docir.entry_points.mcp.cmds import mcp_app
 from docir.modules.documents.api import (
@@ -280,7 +281,9 @@ def build(
     # tolerated by `get`, because nothing to read is not asking for nothing.
     documents = (
         emit.as_mappings(
-            emit.as_mapping(execute("get", {"doc_ids": ids, LOCAL_ONLY_KEY: True})).get("documents")
+            emit.as_mapping(
+                execute("get", {"doc_ids": ids, LOCAL_ONLY_KEY: True, ACKNOWLEDGE_KEY: False})
+            ).get("documents")
         )
         if ids
         else []

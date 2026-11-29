@@ -334,8 +334,13 @@ docir delete <id> [--force]   # --force also unlinks it from referencing docs
   action names which decided. A message ending `filename order` means nothing separated them,
   so check the survivor is the document other documents actually cite before moving on.
 - Body edits, safest→riskiest: `--append-section` → `--replace-section` →
-  `--replace-body` (needs `--force`; fails "stale write" if the file changed on
-  disk — `docir get` first). That ranking is how much each one can *destroy*,
+  `--replace-body` (needs `--force`; `docir get` the document first). It is
+  refused with exit 6 when the file changed since docir last returned it to
+  anyone or wrote it — a hand edit, a merge, a pull — even after the daemon has
+  re-indexed that change. Run `docir get <id>`, read what changed, and write the
+  replacement with it in mind. A `--section` read does not count, because you
+  have not seen the rest; builds up to 0.30.4 checked the file against the
+  index, so with the daemon running a forced replace silently destroyed it. That ranking is how much each one can *destroy*,
   not which to reach for: a new subject appends, and something that changed is
   `--replace-section`. Delete what it replaced rather than writing past it: an
   outdated paragraph left in the body still ranks, and still gets read.

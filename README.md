@@ -236,7 +236,10 @@ reserved for a wholesale rewrite. Appending to a section that exists extends it 
 writing its heading a second time. The writing modes supply the `##` line themselves,
 so `--body` is the prose beneath it and nothing more; handing one a section exactly as
 `docir get --section` printed it errors rather than doubling its heading, and a `--body` with
-no mode to take it errors rather than being dropped.
+no mode to take it errors rather than being dropped. `--replace-body` will not overwrite a
+file edited outside docir (by hand, by merge, by pull) after docir last displayed or wrote
+it, whether or not the daemon has re-indexed that edit since; `docir get` the document, read
+the edit, and replace again.
 
 **Publishing.** `docir build --out site/` renders the store as a self-contained static site.
 `--title` names it (without it every page reads "Documentation"), `--logo` sets the mark and

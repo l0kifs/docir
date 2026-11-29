@@ -31,6 +31,13 @@ from docir.platform.errors import DocirError, ValidationError
 Payload = dict[str, object]
 Handler = Callable[[Payload], object]
 
+#: ``get`` payload key: ``False`` reads without recording the read as seen by a
+#: caller (``acknowledged_hash``). For a reader that is nobody's eyes — ``docir
+#: build`` renders every body into a site — so it cannot license a forced
+#: ``--replace-body`` over an edit no person or agent was shown. Absent is
+#: ``True``: every other ``get`` hands the body to the one who asked.
+ACKNOWLEDGE_KEY = "acknowledge"
+
 
 class Dispatcher:
     """Routes a ``(command, payload)`` pair to the matching use case."""
@@ -163,8 +170,11 @@ class Dispatcher:
         key from how many ids were typed; every other client says which it wants.
         """
         refs = payload.get("doc_ids")
+        acknowledge = bool(payload.get(ACKNOWLEDGE_KEY, True))
         if refs is None:
-            view = self._documents.get(_str(payload, "doc_id"), _opt_str(payload, "section"))
+            view = self._documents.get(
+                _str(payload, "doc_id"), _opt_str(payload, "section"), acknowledge=acknowledge
+            )
             return asdict(view)
         if payload.get("doc_id") is not None:
             raise ValidationError("get takes 'doc_id' or 'doc_ids', not both")
@@ -172,7 +182,9 @@ class Dispatcher:
             raise ValidationError(
                 "'section' takes one document; with 'doc_ids' write '<id>#<heading>'"
             )
-        return asdict(self._documents.get_many(_str_list(payload, "doc_ids")))
+        return asdict(
+            self._documents.get_many(_str_list(payload, "doc_ids"), acknowledge=acknowledge)
+        )
 
     def _query(self, payload: Payload) -> object:
         request = QueryRequest(

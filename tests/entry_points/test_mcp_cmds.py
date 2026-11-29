@@ -70,14 +70,23 @@ def test_no_daemon_serves_in_process(settings: Settings) -> None:
     assert isinstance(cmds._executor_for(settings), InProcessExecutor)
 
 
+@pytest.mark.slow
 def test_the_default_executor_is_the_daemon(settings: Settings) -> None:
     """The daemon is the point: one warm embedding model across every tool call.
 
-    Constructing the executor does not spawn anything — `SocketExecutor` only
-    reaches for the daemon when a request is actually executed.
+    Choosing the executor starts a real daemon — `start_daemon_executor` spawns
+    one so the server can fall back in-process when it cannot — so the test
+    stops it. Without that, every suite run left a daemon behind for good.
     """
+    from docir.entry_points.daemon import lifecycle
+
     daemonized = settings.model_copy(update={"use_daemon": True})
-    assert isinstance(cmds._executor_for(daemonized), SocketExecutor)
+    try:
+        assert isinstance(cmds._executor_for(daemonized), SocketExecutor)
+    finally:
+        stopped = lifecycle.stop(daemonized)
+    assert stopped, "the executor was expected to have started a daemon to stop"
+    assert lifecycle.read_pid(daemonized) is None
 
 
 def test_the_server_reads_the_schema_from_the_resolved_store(settings: Settings) -> None:

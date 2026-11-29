@@ -59,12 +59,17 @@ The CLI is the only write path, so every rule these paths break is one nothing e
   never cleared without a `reindex`). Five things are load-bearing. `save` never writes it,
   so a rebuild or the watcher cannot advance it and a rebuild keeps it for every surviving id.
   The mechanical rewrites (`tag rename`/`rm --force`, `delete --force`'s edge strip,
-  `check --fix`) **carry** it — `carry_acknowledgement` moves it only if it stood at the
+  `check --fix`, and `archive`/`unarchive`) start from the **file**, never the index row —
+  built from the row, they wrote an unindexed hand edit over with the remembered copy — and
+  the first group **carry** it — `carry_acknowledgement` moves it only if it stood at the
   version they rewrote — because their reply names ids, not bodies: they keep a caller's read
   valid and grant none. `get --section` and `docir build` (`acknowledge: false`) do not
   acknowledge: nobody saw the whole body. A peer's reader is built with
   `acknowledge_reads=False` (adr-fb938175f72a). And a document with **none** — new to the
-  index, or after the index was deleted — falls back to the file-versus-index comparison.
+  index, or after the index was deleted — is refused a whole-body replace until it is read.
+  Falling back to the file-versus-index comparison there was blind for the same reason the
+  old guard was: a hand edit made before anybody read it, which the watcher re-indexed, was
+  erased with exit 0.
   It is still not optimistic concurrency control: the record is per document, not per
   caller, so another agent's read licenses yours; the daemon serializes requests, and
   `--no-daemon` parallel writers keep a small unguarded window.

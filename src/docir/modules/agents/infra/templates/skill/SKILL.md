@@ -337,8 +337,9 @@ docir delete <id> [--force]   # --force also unlinks it from referencing docs
   `--replace-body` (needs `--force`; `docir get` the document first). It is
   refused with exit 6 when the file changed since docir last returned it to
   anyone or wrote it — a hand edit, a merge, a pull — even after the daemon has
-  re-indexed that change. Run `docir get <id>`, read what changed, and write the
-  replacement with it in mind. A `--section` read does not count, because you
+  re-indexed that change, and when nothing has read the document since the index
+  was built (a fresh clone, a pull). Run `docir get <id>`, read what changed, and
+  write the replacement with it in mind. A `--section` read does not count, because you
   have not seen the rest; builds up to 0.30.4 checked the file against the
   index, so with the daemon running a forced replace silently destroyed it. That ranking is how much each one can *destroy*,
   not which to reach for: a new subject appends, and something that changed is

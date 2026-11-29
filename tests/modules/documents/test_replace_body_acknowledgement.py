@@ -204,20 +204,32 @@ class TestADocumentWithNoAcknowledgement:
         )
         return path
 
-    def test_falls_back_to_comparing_the_file_with_the_index(
+    def test_an_edit_made_before_anybody_read_it_is_refused(
         self, dispatcher: Dispatcher, settings: Settings
     ) -> None:
         # New to the index through a rebuild, so nothing has been shown to
-        # anybody; the old comparison is what is left, and it still refuses an
-        # edit nothing has indexed.
+        # anybody. The watcher's re-index is what used to make this pass: the
+        # old fallback compared the file with the index, which it keeps equal.
         path = self._write_unindexed(settings)
         dispatcher.dispatch("reindex", {})
         path.write_text(path.read_text(encoding="utf-8") + f"\n{HAND}\n", encoding="utf-8")
+        _watcher_reindex(dispatcher)
 
-        with pytest.raises(StaleWriteError):
+        with pytest.raises(StaleWriteError, match="has not shown 'adr-0042'"):
             dispatcher.dispatch(
                 "update", {"doc_id": "adr-0042", "replace_body": "x", "force": True}
             )
+        assert HAND in path.read_text(encoding="utf-8")
+
+    def test_reading_it_first_lets_the_replace_through(
+        self, dispatcher: Dispatcher, settings: Settings
+    ) -> None:
+        self._write_unindexed(settings)
+        dispatcher.dispatch("reindex", {})
+        dispatcher.dispatch("get", {"doc_id": "adr-0042"})
+
+        dispatcher.dispatch("update", {"doc_id": "adr-0042", "replace_body": "x", "force": True})
+        assert dispatcher.dispatch("get", {"doc_id": "adr-0042"})["body"].strip() == "x"
 
 
 class TestGetStillAnswersWhenTheFileCannot:

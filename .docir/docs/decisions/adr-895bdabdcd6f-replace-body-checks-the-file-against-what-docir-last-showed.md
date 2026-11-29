@@ -33,7 +33,12 @@ updated: '2026-11-29'
 `acknowledged_hash`: the hash of the version docir last **wrote**, or last **returned in
 full** through `get`. The question the guard answers is "did the file change since docir
 last showed it to, or wrote it for, a caller?", not "does the file differ from the
-index?". A document with no acknowledgement falls back to the old comparison.
+index?".
+
+A document with no acknowledgement (new to the index through a clone, a pull or a rebuild)
+is refused a whole-body replace until it has been read. Comparing it with the index
+instead would be blind in exactly the case this decision exists for, because the watcher
+keeps the two equal.
 
 Only `--replace-body` consults it. Every other mode composes with the file as it is on
 disk, so the asymmetry issue-be95d3e242a3 records stands unchanged.

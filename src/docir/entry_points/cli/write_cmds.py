@@ -289,7 +289,11 @@ def update(
         docir get adr-3f9a2b1c7d4e        # shows the edit; now write with it in mind
         docir update adr-3f9a2b1c7d4e --replace-body --force --body "..."
 
-    A `get --section` read does not count — the rest of the body is unseen.
+    A `get --section` read does not count — the rest of the body is unseen. A
+    document nobody has read or written since the index was built (a fresh
+    clone, a pull) is refused the same way until it is read:
+
+        error: docir has not shown 'adr-3f9a2b1c7d4e' to anyone since its index was built ...
 
     --append-section adds to the heading it names when the body has it, and
     writes a new section at the end when it does not — never a second copy of

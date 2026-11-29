@@ -274,7 +274,9 @@ class DocumentService:
         daemon's watcher re-indexes a hand edit within a second, so with the
         daemon up the guard never fired and a forced replace erased the edit
         (issue-5e61f46f19f8). A document with no acknowledgement — new to the index,
-        or indexed by a build that kept none — falls back to that comparison.
+        or indexed by a build that kept none — is refused a whole-body replace
+        until it is read: comparing with the index instead would be blind in the
+        very case the guard exists for, since the watcher keeps the two equal.
 
         It is still not optimistic concurrency control: no caller supplies a
         version token, and the acknowledgement is per document, not per caller,
@@ -298,8 +300,8 @@ class DocumentService:
 
             base = self._read_current(indexed)
             acknowledged = uow.documents.acknowledged(request.doc_id)
-            reference = indexed.content_hash() if acknowledged is None else acknowledged
-            disk_diverged = reference != base.content_hash()
+            unread = acknowledged is None
+            disk_diverged = not unread and acknowledged != base.content_hash()
 
             forced = self._forced_transition(request, base)
             patch = DocumentPatch(
@@ -310,7 +312,7 @@ class DocumentService:
                 clock=self._clock,
                 code_matcher=self._code_matcher,
             )
-            patch.stage(uow, disk_diverged=disk_diverged)
+            patch.stage(uow, disk_diverged=disk_diverged, unread=unread)
             changes = patch.changes
             content_changed = patch.content_changed
 
@@ -359,7 +361,11 @@ class DocumentService:
                 # `stale: true` for a document this returned as `stale: false`,
                 # and the field exists to be trusted.
                 return DocumentView.from_document(document, stale=self._is_stale(document))
-            updated = document.with_updates(archived=True, updated=self._clock.today())
+            # From the file, not the index row: a body edited by hand and not
+            # yet re-indexed (no daemon watching) would otherwise be written
+            # over with the copy the index remembers.
+            base = self._read_current(document)
+            updated = base.with_updates(archived=True, updated=self._clock.today())
             self._file_store.write(updated)
             save_with_mentions(uow, updated, self._prefixes)
             uow.documents.acknowledge(updated.id, updated.content_hash())
@@ -374,7 +380,8 @@ class DocumentService:
             document = self._require(uow, doc_id)
             if not document.archived:
                 return DocumentView.from_document(document, stale=self._is_stale(document))
-            updated = document.with_updates(archived=False, updated=self._clock.today())
+            base = self._read_current(document)  # the file, as `archive` reads it
+            updated = base.with_updates(archived=False, updated=self._clock.today())
             self._file_store.write(updated)
             save_with_mentions(uow, updated, self._prefixes)
             uow.documents.acknowledge(updated.id, updated.content_hash())
@@ -448,14 +455,19 @@ class DocumentService:
                 referrer = uow.documents.get(referrer_id)
                 if referrer is None:
                     continue
-                kept = tuple(ref for ref in referrer.related if ref.target != doc_id)
-                stripped = referrer.with_updates(related=kept)
+                # Stripped from the file, not the index row, so a hand edit the
+                # index has not seen yet survives the strip.
+                on_disk = self._read_current(referrer)
+                kept = tuple(ref for ref in on_disk.related if ref.target != doc_id)
+                stripped = on_disk.with_updates(related=kept)
                 self._file_store.write(stripped)
                 save_with_mentions(uow, stripped, self._prefixes)
                 # Mechanical: the reply names ids, not bodies, so it carries a
-                # caller's acknowledgement across the strip but grants none.
+                # caller's acknowledgement across the strip but grants none —
+                # and only from the version it rewrote, so an unseen hand edit
+                # stays unacknowledged.
                 uow.documents.carry_acknowledgement(
-                    referrer_id, read=referrer.content_hash(), written=stripped.content_hash()
+                    referrer_id, read=on_disk.content_hash(), written=stripped.content_hash()
                 )
                 uow.search.index(stripped)
             if document.path:

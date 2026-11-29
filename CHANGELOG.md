@@ -61,8 +61,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the index, so the refetch the error asks for shows the edit and clears the refusal; without
   the daemon it used to return the version without the edit and the refusal held until a
   `docir reindex`. A `get --section` read does not count. The index gains a column (migration
-  `0014`); a document no read or write has touched since the upgrade falls back to the old
-  comparison.
+  `0014`). A document nothing has written or fully read since the index was built (a fresh
+  clone, a pull, the upgrade itself) is refused a whole-body replace until it is read with
+  `docir get`. `archive`, `unarchive`, `tag rename`, `tag rm --force` and the edge strip of
+  `delete --force` now rewrite the file as it is on disk, not the copy the index remembers,
+  so a hand edit nothing has re-indexed yet survives them too
+  (issue-43be097cae13).
 
 - **The embedding drain no longer locks the store for minutes** (issue-88d8fcb20296). A
   fresh index embedded the whole corpus in one transaction, holding SQLite's write lock

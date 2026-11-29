@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A miss on a document whose file will not parse names the file** (issue-1ccfda8b9c1e).
+  After a hand edit broke a document's frontmatter, `reindex` skipped it and `get`, `update`,
+  `archive`, `unarchive` and `delete` answered `no document with id '<id>'`, the same message
+  as an id that never existed, so the natural next step was `docir add` and a second document
+  beside the broken one. When a file under `docs/` named for the id does not parse, the
+  message now names it, gives the parse problem in one line, and says to repair the
+  frontmatter and run `docir reindex`; batch `get` carries the same text in `missing`. The
+  exit code is still 4. When that file was the store's only one, the message used to send the
+  reader to `docir reindex` alone, which skipped it again.
+
 ## [0.30.4] - 2026-10-21
 
 ### Fixed

@@ -117,6 +117,18 @@ class DocumentFileStore(ABC):
         """
         return []
 
+    def find_malformed_claim(self, doc_id: str) -> tuple[str, str] | None:
+        """``(path, problem)`` for a file named for ``doc_id`` that fails to parse.
+
+        The by-id miss's question, answered without a scan of the corpus: the
+        filename opens with the id (``<id>-<slug>.md``), so the claim is found by
+        name and only a claimant is parsed. ``problem`` is one line, without the
+        path the caller already has. ``None`` when nothing claims the id or every
+        claimant parses. Defaults to ``None``; a real store overrides it.
+        """
+        del doc_id
+        return None
+
     def find_repeated_entries(self) -> list[RepeatedEntries]:
         """Every file whose ``tags``, ``code`` or ``related`` names an entry twice.
 

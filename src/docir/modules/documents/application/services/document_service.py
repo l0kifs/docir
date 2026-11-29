@@ -1095,7 +1095,23 @@ class DocumentService:
         one place it reaches somebody who did not ask about the store's health.
         The counts are read on the error path only, so a lookup that resolves
         pays nothing for them.
+
+        A file claiming the id that does not parse is asked about first
+        (issue-1ccfda8b9c1e): `reindex` skips it, so the index has no row for a
+        document that is sitting on disk, and "no document" sends the reader to
+        `docir add` — a second document beside the broken one. It is the more
+        specific answer, and when it is the store's only file it is also why the
+        index is empty, where "run `docir reindex`" alone would change nothing.
         """
+        claim = self._file_store.find_malformed_claim(doc_id)
+        if claim is not None:
+            path, problem = claim
+            return DocumentNotFoundError(
+                f"no document with id {doc_id!r} in the index — docs/{path} claims that id "
+                f"but does not parse ({problem}), so every read skips it; repair its "
+                "frontmatter, then run `docir reindex` (`docir check` lists every file "
+                "that does not parse)"
+            )
         on_disk = self._file_store.count()
         if not index_is_empty(documents=uow.documents.count(), documents_on_disk=on_disk):
             return DocumentNotFoundError(f"no document with id {doc_id!r}")

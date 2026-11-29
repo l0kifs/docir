@@ -131,6 +131,26 @@ class MarkdownDocumentFileStore(DocumentFileStore):
                 malformed.append((rel, str(exc)))
         return malformed
 
+    def find_malformed_claim(self, doc_id: str) -> tuple[str, str] | None:
+        """The first file named ``<doc_id>-*.md`` that :func:`markdown_format.parse` refuses.
+
+        Matched on the filename's prefix rather than with a glob, so an id
+        spelling glob syntax (a caller's typo) cannot widen the match. Walks the
+        same tree ``count`` does; it runs only on a lookup's error path.
+        """
+        if not self._root.exists():
+            return None
+        prefix = f"{doc_id}-"
+        for full_path in sorted(self._root.rglob("*.md")):
+            if not full_path.name.startswith(prefix):
+                continue
+            rel = str(full_path.relative_to(self._root))
+            try:
+                markdown_format.parse(full_path.read_text(encoding="utf-8"), rel)
+            except ValidationError as exc:
+                return rel, _one_line(str(exc).removeprefix(f"malformed frontmatter in {rel}: "))
+        return None
+
     def find_repeated_entries(self) -> list[RepeatedEntries]:
         found: list[RepeatedEntries] = []
         for rel, text in self._sources():
@@ -179,3 +199,15 @@ class MarkdownDocumentFileStore(DocumentFileStore):
     def _path_for(self, document: Document) -> str:
         slug = slugify(document.title)
         return f"{document.type}s/{document.id}-{slug}.md"
+
+
+def _one_line(problem: str) -> str:
+    """A parse refusal as one line, for an error message that is not a report.
+
+    PyYAML spells a mark as an indented ``in "<unicode string>", line N`` line
+    under the clause it locates; the stream name means nothing to a reader,
+    and its line numbers are already the file's, since the frontmatter's
+    opening fence is the YAML's first line.
+    """
+    located = problem.replace('\n  in "<unicode string>", ', " at ")
+    return "; ".join(" ".join(line.split()) for line in located.splitlines() if line.strip())

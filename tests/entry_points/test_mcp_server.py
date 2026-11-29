@@ -32,7 +32,7 @@ from docir.entry_points.mcp.cmds import build_server
 from docir.entry_points.mcp.server import build_mcp_server
 from docir.modules.documents.api import DEFAULT_CONTEXT_EXPAND, describe_schema, load_schema
 from docir.modules.release.api import describe_deprecations
-from docir.platform.errors import DaemonError
+from docir.platform.errors import DaemonError, DocumentNotFoundError
 from docir.platform.transport.messages import Request, RequestExecutor, Response
 
 #: ``ping`` is the daemon's liveness probe, not a document operation, so it is
@@ -426,6 +426,28 @@ def test_domain_errors_surface_as_tool_errors(server) -> None:
     )
     assert result.is_error
     assert "no-such-type" in str(result.content[0].text)
+
+
+def test_a_miss_on_an_unparseable_file_reaches_the_client_whole(
+    server, dispatcher: Dispatcher, settings: Settings
+) -> None:
+    """The not-found text naming a broken file is the message, not a CLI
+    rendering of it, so a tool error must carry it unchanged (issue-1ccfda8b9c1e)."""
+    dispatcher.dispatch("add", {"type": "decision", "title": "Keep", "description": "d"})
+    dispatcher.dispatch("add", {"type": "decision", "title": "Broken", "description": "d"})
+    path = settings.docs_root / "decisions" / "adr-0002-broken.md"
+    path.write_text(path.read_text("utf-8").replace("title: Broken", 'title: "Broken'), "utf-8")
+    dispatcher.dispatch("reindex", {})
+    with pytest.raises(DocumentNotFoundError) as direct:
+        dispatcher.dispatch("get", {"doc_id": "adr-0002"})
+
+    result = call_raw(server, "docir_get", {"doc_id": "adr-0002"})
+    assert result.is_error
+    assert result.content[0].text == str(direct.value)
+    assert "docs/decisions/adr-0002-broken.md claims that id" in result.content[0].text
+
+    batch = call(server, "docir_get", {"doc_ids": ["adr-0002"]})
+    assert batch["missing"] == [{"ref": "adr-0002", "error": str(direct.value)}]
 
 
 def test_a_transport_failure_is_a_tool_error_too(settings: Settings) -> None:

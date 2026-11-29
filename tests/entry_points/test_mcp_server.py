@@ -29,7 +29,7 @@ from docir.entry_points.composition import Container, InProcessExecutor
 from docir.entry_points.dispatch import Dispatcher
 from docir.entry_points.federation import FEDERATED_COMMANDS
 from docir.entry_points.mcp.cmds import build_server
-from docir.entry_points.mcp.server import build_mcp_server
+from docir.entry_points.mcp.server import ServedStore, build_mcp_server
 from docir.modules.documents.api import DEFAULT_CONTEXT_EXPAND, describe_schema, load_schema
 from docir.modules.release.api import describe_deprecations
 from docir.platform.errors import DaemonError, DocumentNotFoundError
@@ -75,6 +75,7 @@ def server(container: Container, settings: Settings):
         describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
         diagnose=lambda: {"ok": True, "findings": []},
         version="0.0.0-test",
+        store=ServedStore.of(settings),
     )
 
 
@@ -199,6 +200,7 @@ class TestTheEnvironmentIsAskableOverTheWire:
                 doctor_report.build_report(settings, "0.0.0-test", fetch)
             ),
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
 
     def test_it_returns_the_same_sections_the_cli_prints(
@@ -468,6 +470,7 @@ def test_a_transport_failure_is_a_tool_error_too(settings: Settings) -> None:
         describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
         diagnose=lambda: {"ok": True, "findings": []},
         version="0.0.0-test",
+        store=ServedStore.of(settings),
     )
     with pytest.raises(ToolError, match="would not start"):
         call(dead, "docir_query", {})
@@ -836,7 +839,10 @@ class TestAStoreThatWillNotOpen:
                 return client.initialize_result.instructions or ""
 
         instructions = asyncio.run(scenario())
-        assert instructions.startswith("THIS STORE CANNOT BE OPENED:")
+        # Second only to the line naming which store "this store" is.
+        named, reason = instructions.split("\n\n")[:2]
+        assert named.startswith("This server reads and writes the docir store at ")
+        assert reason.startswith("THIS STORE CANNOT BE OPENED:")
         assert "must define a string 'prefix'" in instructions
         # In front of the usual instructions, not instead of them.
         assert "docir stores this project" in instructions

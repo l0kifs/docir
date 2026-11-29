@@ -377,6 +377,24 @@ class Settings(BaseSettings):
         """
         return self.home_origin == "global" and enclosing_repository() is not None
 
+    def global_fallback_warning(self) -> str:
+        """The sentence that announces :meth:`is_unintended_global_fallback`, or ``""``.
+
+        One sentence for every transport that can say it. The CLI prints it on
+        stderr; the MCP server — whose client reads no stderr — puts it in its
+        handshake instructions and in every write tool's result. It lives beside
+        the predicate so the two transports cannot come to word the same
+        situation differently, or to warn in different situations
+        (issue-29f4b96efdaa).
+        """
+        if not self.is_unintended_global_fallback():
+            return ""
+        return (
+            f"using the global store {self.home} — this directory is inside a "
+            "git repository with no .docir/. Run `docir init` to scope docs to the repo, "
+            "or set DOCIR_HOME to silence this."
+        )
+
     # -- derived paths ------------------------------------------------------
 
     @property

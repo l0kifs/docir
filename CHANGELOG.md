@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   columns are left out in a fixed order: `score`, `sim`, `type`, `matched section`, `status`,
   then `description`. The id and the title always stay, and a dim line under the table names
   what was left out. The piped JSON is unchanged.
+- **An MCP client can tell which store it is using** (issue-29f4b96efdaa). `docir mcp serve`
+  named no store anywhere a client looks: its instructions were byte-identical for a project
+  store and the global one, `docir_store_status` carried no path, and `docir_add` answered a
+  store-relative `path` — so in a git repository with no `.docir/`, a client agent wrote the
+  project's decisions into `~/.docir` while the CLI, which warns on stderr, would have said
+  so on every command. The instructions now open with the store's path and how it was chosen
+  (`flag`, `env`, `project` or `global`), `docir_store_status` carries them as `home` and
+  `home_origin`, and every write tool's result carries `store` as the CLI's does. In that
+  global-fallback case the CLI's own warning sentence also leads the instructions and rides
+  on `docir_store_status` and every write result as `warning`; the write still succeeds.
 
 ## [0.30.4] - 2026-10-21
 

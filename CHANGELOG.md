@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Document tables print every id whole, at any terminal width** (issue-ae38739a68d4). Below
+  about 120 columns the tables of `docir context`, `docir search` and `docir query` shrank the
+  id column to `adr…` at 60 columns and `adr-449f9e…` at 100, and `docir get` answers a cut id
+  with "no document with id". The id column now never wraps or shrinks. The title, the
+  description and the matched section wrap, and when the columns still do not fit, whole
+  columns are left out in a fixed order: `score`, `sim`, `type`, `matched section`, `status`,
+  then `description`. The id and the title always stay, and a dim line under the table names
+  what was left out. The piped JSON is unchanged.
+
 ## [0.30.4] - 2026-10-21
 
 ### Fixed

@@ -8,6 +8,11 @@ body:
         Every docir command prints JSON when its output is captured, so `docir check | cat`
         and friends paste straight in. Please do not attach screenshots of terminal output.
 
+        Severity and Category follow [the triage rule](https://github.com/l0kifs/docir/blob/main/.claude/rules/issue-triage.md); your rating is a first read, and triage may
+        change it. Wrong docs are a bug with the documentation category. For a feature, use
+        the feature request; for a design choice nobody has made yet, open a blank issue that
+        starts with the rule's table.
+
   - type: textarea
     id: what-happened
     attributes:
@@ -24,6 +29,60 @@ body:
     id: expected
     attributes:
       label: What you expected instead
+    validations:
+      required: true
+
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      description: The command or part of docir, for example "update", "context", "the daemon", "the MCP server", "docir build", "the packaged skill".
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: >
+        Rate the worst outcome someone can reach, not how often it happens.
+        critical: loses or corrupts a document, its id or the store, writes or deletes a document nobody asked to change, publishes or exposes content unasked, or a command hangs.
+        high: a core flow goes wrong or fails, including a reply that looks right and leads to a wrong write, delete or merge, with no way past it in the command's own reply (core flows: install, upgrade and init; add, update, archive, delete; get, query, search, context; reindex, check, doctor — through the CLI or MCP).
+        medium: a core flow wrong but its reply names a way past it, misleading information you act on, a step you are stuck at, a secondary feature broken (build, peer stores, bench, lint --deep), or a check wrong on every run.
+        low: cosmetic, a wrong word that changes nothing you do, a flaky test, or code no user path reaches.
+      options:
+        - critical
+        - high
+        - medium
+        - low
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why critical or high
+      description: Only for critical or high. Which test of the level it meets, in one line.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: >
+        Pick by what has to change to fix or build it; when two fit, take the earlier one.
+        test: a test or gate, while the product itself works.
+        tooling: developer scripts, CI workflows, packaging, release.
+        documentation: the docs (README, --help text, the packaged skills, CONTRACT.md), while the product itself is right.
+        functional: what docir computes, decides or does, including a value or field it reports wrong.
+        UX: the flow: its steps, flag names, error messages, defaults and the way forward.
+        UI: how output is laid out: tables, wrapping, colour, the published site's pages.
+      options:
+        - test
+        - tooling
+        - documentation
+        - functional
+        - UX
+        - UI
     validations:
       required: true
 

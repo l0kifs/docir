@@ -115,9 +115,22 @@ store nobody has reviewed for redaction.
 The file holds the **issue body and nothing else** — no title line, no shell command,
 no notes to the human — so it can be filed verbatim. Mirror the form's fields as `##`
 sections, because filing from a file bypasses the web form and the maintainer still
-needs every field:
+needs every field.
+
+The form's triage fields become the table the body opens with, nothing above it:
+**Area** (the command or part of docir), **Severity** (`critical`, `high`, `medium` or
+`low`), **Category** (`test`, `tooling`, `documentation`, `functional`, `UX` or `UI`),
+**Build** (the docir version) and **Found** (today's date). Rate on docir's ladder,
+published at
+<https://github.com/l0kifs/docir/blob/main/.claude/rules/issue-triage.md>; your
+rating is a first read, and the maintainer may change it. A `critical` or `high` report
+adds one `Why <severity>:` line under the table naming the test it meets:
 
 ````markdown
+| Area | Severity | Category | Build | Found |
+|---|---|---|---|---|
+| context | medium | functional | 0.26.0 | 2026-09-14 |
+
 ## What happened
 
 ```console
@@ -164,7 +177,8 @@ Drafted by an AI coding agent from a reproduction on a scratch store, and review
 That last line is part of the body, not decoration — see "Disclose that an agent wrote
 it" below.
 
-For a feature request the sections are: **The problem** (the task docir blocked,
+For a feature request the body opens with the same table, and the sections are:
+**The problem** (the task docir blocked,
 not the feature you want), **What you do today instead** (the workaround and what it
 costs), **What you would like docir to do** (written as you would type it, if you
 have a shape in mind).
@@ -217,6 +231,8 @@ gh issue create --repo l0kifs/docir \
   --label bug \
   --body-file .docir/feedback/2026-09-14-min-score-neighbours.md
 ```
+
+A feature request takes `--label feature` instead.
 
 Without `gh`: open <https://github.com/l0kifs/docir/issues/new/choose>, pick the form,
 and paste each section into the matching field.

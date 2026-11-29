@@ -1,6 +1,6 @@
 name: Feature request
 description: Something docir should do that it does not
-labels: [enhancement]
+labels: [feature]
 body:
   - type: markdown
     attributes:
@@ -9,6 +9,9 @@ body:
         it is worth checking whether the thing you want was already decided against and why —
         [browse them](https://l0kifs.github.io/docir/index.html), or from a checkout run
         `docir context "<what you want>"`.
+
+        Severity and Category follow [the triage rule](https://github.com/l0kifs/docir/blob/main/.claude/rules/issue-triage.md); your rating is a first read, and triage may
+        change it. Missing docs are a feature with the documentation category.
 
   - type: textarea
     id: problem
@@ -25,6 +28,60 @@ body:
     attributes:
       label: What you do today instead
       description: The workaround, if there is one, and what it costs.
+    validations:
+      required: true
+
+  - type: input
+    id: area
+    attributes:
+      label: Area
+      description: The command or part of docir, for example "update", "context", "the daemon", "the MCP server", "docir build", "the packaged skill".
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: >
+        Rate the worst outcome users reach while this does not exist.
+        critical: without it users lose documents or data in a way docir does not cause.
+        high: a core flow cannot be done with docir at all, so you hand-edit the markdown or keep a second source of truth (core flows: install, upgrade and init; add, update, archive, delete; get, query, search, context; reindex, check, doctor).
+        medium: a core flow takes extra steps, a wrapper script or another tool today.
+        low: anything else: a secondary feature, a nice-to-have, a cosmetic change, or time saved for developers.
+      options:
+        - critical
+        - high
+        - medium
+        - low
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why critical or high
+      description: Only for critical or high. Which test of the level it meets, in one line.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: >
+        Pick by what has to change to fix or build it; when two fit, take the earlier one.
+        test: a test or gate, while the product itself works.
+        tooling: developer scripts, CI workflows, packaging, release.
+        documentation: the docs (README, --help text, the packaged skills, CONTRACT.md), while the product itself is right.
+        functional: what docir computes, decides or does, including a value or field it reports wrong.
+        UX: the flow: its steps, flag names, error messages, defaults and the way forward.
+        UI: how output is laid out: tables, wrapping, colour, the published site's pages.
+      options:
+        - test
+        - tooling
+        - documentation
+        - functional
+        - UX
+        - UI
     validations:
       required: true
 

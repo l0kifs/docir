@@ -143,6 +143,33 @@ class DocumentRepository(ABC):
         """Return the document, or ``None`` if it is not indexed."""
 
     @abstractmethod
+    def acknowledged(self, doc_id: str) -> str | None:
+        """The ``content_hash`` docir last wrote or showed in full, if any.
+
+        ``None`` means no record — a document new to the index, or an index
+        built before the field existed — and never "nothing changed".
+        """
+
+    @abstractmethod
+    def acknowledge(self, doc_id: str, content_hash: str) -> None:
+        """Record that the version hashing to ``content_hash`` reached a caller.
+
+        Written only by docir's own writes and by a full ``get``; never by
+        :meth:`save`, so a rebuild cannot advance it.
+        """
+
+    @abstractmethod
+    def carry_acknowledgement(self, doc_id: str, *, read: str, written: str) -> None:
+        """Move the acknowledgement from ``read`` to ``written``, only if it stood at ``read``.
+
+        For the mechanical rewrites (a tag rename, a forced delete's edge strip,
+        ``check --fix``): their output names ids, not bodies, so they may carry
+        a caller's knowledge across their own change but must not grant one
+        nobody had. An acknowledgement at any other value is left where it is,
+        so an unseen hand edit stays unseen; none stays none.
+        """
+
+    @abstractmethod
     def exists(self, doc_id: str) -> bool:
         """Whether a document with this id is indexed."""
 

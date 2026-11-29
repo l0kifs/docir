@@ -279,6 +279,18 @@ def update(
     only its text: given without --append-section, --replace-section or
     --replace-body, the text is refused rather than dropped.
 
+    --replace-body needs --force, and is refused with exit 6 when the file
+    changed since docir last returned it in full or wrote it — a hand edit, a
+    merge, a pull — even once the daemon has re-indexed that change. Reading it
+    again is what clears the refusal, because `get` reads the file:
+
+        docir update adr-3f9a2b1c7d4e --replace-body --force --body "..."
+        error: 'adr-3f9a2b1c7d4e' changed on disk since docir last returned or wrote it ...
+        docir get adr-3f9a2b1c7d4e        # shows the edit; now write with it in mind
+        docir update adr-3f9a2b1c7d4e --replace-body --force --body "..."
+
+    A `get --section` read does not count — the rest of the body is unseen.
+
     --append-section adds to the heading it names when the body has it, and
     writes a new section at the end when it does not — never a second copy of
     the heading. Prose goes at the end of that heading's own text, before any

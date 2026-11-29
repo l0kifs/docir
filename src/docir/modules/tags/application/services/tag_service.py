@@ -178,6 +178,12 @@ class TagService:
                 updated = document.with_updates(tags=new_tags)
                 self._file_store.write(updated)
                 uow.documents.save(updated)
+                # docir's own write, reporting ids rather than bodies: a caller
+                # who had seen `document` keeps that acknowledgement across the
+                # tag change, and nobody is granted one they never had.
+                uow.documents.carry_acknowledgement(
+                    document.id, read=document.content_hash(), written=updated.content_hash()
+                )
                 uow.search.index(updated)
                 rewritten.append(document.id)
             self._sync_file(uow)
@@ -210,6 +216,9 @@ class TagService:
                 updated = document.with_updates(tags=new_tags)
                 self._file_store.write(updated)
                 uow.documents.save(updated)
+                uow.documents.carry_acknowledgement(
+                    document.id, read=document.content_hash(), written=updated.content_hash()
+                )
                 uow.search.index(updated)
             uow.tags.delete(key)
             self._sync_file(uow)

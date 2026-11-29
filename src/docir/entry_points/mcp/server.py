@@ -662,9 +662,12 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
         Every edit but `replace_body` is applied to the document as it is on
         disk, so it composes with an out-of-band change. `replace_body` throws
         the on-disk body away, so it needs `force` every time, and is refused
-        outright — `force` or not — if the file has changed since it was
-        indexed. Prefer `append_section` / `replace_section`; at most one body
-        edit mode per call, and `body` with none is refused rather than dropped.
+        outright — `force` or not — if the file changed since docir last
+        returned it in full or wrote it (a hand edit, a merge, a pull), even
+        after the daemon re-indexed it. `docir_get` it again (not with
+        `section`) and the refusal clears. Prefer `append_section` /
+        `replace_section`; at most one body edit mode per call, and `body` with
+        none is refused rather than dropped.
 
         Args:
             doc_id: The document to edit.

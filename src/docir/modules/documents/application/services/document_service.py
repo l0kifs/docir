@@ -168,6 +168,7 @@ class DocumentService:
         scorer: HybridScorer | None = None,
         code_matcher: CodeMatcher | None = None,
         expand_mentions: bool = True,
+        acknowledge_reads: bool = True,
     ) -> None:
         self._uow_factory = uow_factory
         self._file_store = file_store
@@ -189,6 +190,10 @@ class DocumentService:
         # unchanged. The parameter stays so that benchmark can still build both
         # object graphs in one run (adr-e86c5040d626).
         self._expand_mentions = expand_mentions
+        # Whether a full `get` records what it showed (`acknowledged_hash`). Off
+        # only for a federation peer, which is someone else's store, opened
+        # read-only at the database (adr-fb938175f72a).
+        self._acknowledge_reads = acknowledge_reads
 
     # -- write path ---------------------------------------------------------
 
@@ -244,6 +249,7 @@ class DocumentService:
             try:
                 document = document.with_updates(path=path)
                 save_with_mentions(uow, document, self._prefixes)
+                uow.documents.acknowledge(document.id, document.content_hash())
                 uow.search.index(document)
                 uow.embeddings.mark_dirty(document.id)
                 uow.commit()
@@ -261,10 +267,20 @@ class DocumentService:
 
         Every edit is applied to ``base`` — the document as it is **on disk**,
         not as the index remembers it — because the files are the source of
-        truth. ``disk_diverged`` records that the two disagree: the file was
-        hand-edited or merged since it was last indexed. Note this is a
-        divergence check, not optimistic concurrency control; no caller supplies
-        a version token, so it cannot detect a competing writer.
+        truth. ``disk_diverged`` records that the file changed since docir last
+        showed it to, or wrote it for, a caller: it compares the file with the
+        ``acknowledged_hash`` the last write or full ``get`` recorded
+        (adr-895bdabdcd6f). It used to compare the file with the *index*, and the
+        daemon's watcher re-indexes a hand edit within a second, so with the
+        daemon up the guard never fired and a forced replace erased the edit
+        (issue-5e61f46f19f8). A document with no acknowledgement — new to the index,
+        or indexed by a build that kept none — falls back to that comparison.
+
+        It is still not optimistic concurrency control: no caller supplies a
+        version token, and the acknowledgement is per document, not per caller,
+        so it cannot tell one agent's read from another's. What it does see is
+        every change made *around* docir — a hand edit, a merge, a pull —
+        whether or not anything has re-indexed it since.
 
         **Only ``--replace-body`` is blocked when the disk has diverged, and
         that asymmetry is deliberate.** Every other mode composes with whatever
@@ -281,7 +297,9 @@ class DocumentService:
                 raise self._not_found(uow, request.doc_id)
 
             base = self._read_current(indexed)
-            disk_diverged = indexed.content_hash() != base.content_hash()
+            acknowledged = uow.documents.acknowledged(request.doc_id)
+            reference = indexed.content_hash() if acknowledged is None else acknowledged
+            disk_diverged = reference != base.content_hash()
 
             forced = self._forced_transition(request, base)
             patch = DocumentPatch(
@@ -315,6 +333,9 @@ class DocumentService:
             updated = updated.with_updates(path=path)
 
             save_with_mentions(uow, updated, self._prefixes)
+            # The response carries the whole document, so the caller has now
+            # been shown exactly what is on disk.
+            uow.documents.acknowledge(updated.id, updated.content_hash())
             uow.search.index(updated)
             if content_changed:
                 uow.embeddings.mark_dirty(updated.id)
@@ -341,6 +362,7 @@ class DocumentService:
             updated = document.with_updates(archived=True, updated=self._clock.today())
             self._file_store.write(updated)
             save_with_mentions(uow, updated, self._prefixes)
+            uow.documents.acknowledge(updated.id, updated.content_hash())
             uow.search.remove(doc_id)
             uow.embeddings.remove(doc_id)
             uow.commit()
@@ -355,6 +377,7 @@ class DocumentService:
             updated = document.with_updates(archived=False, updated=self._clock.today())
             self._file_store.write(updated)
             save_with_mentions(uow, updated, self._prefixes)
+            uow.documents.acknowledge(updated.id, updated.content_hash())
             uow.search.index(updated)
             uow.embeddings.mark_dirty(doc_id)
             uow.commit()
@@ -429,6 +452,11 @@ class DocumentService:
                 stripped = referrer.with_updates(related=kept)
                 self._file_store.write(stripped)
                 save_with_mentions(uow, stripped, self._prefixes)
+                # Mechanical: the reply names ids, not bodies, so it carries a
+                # caller's acknowledgement across the strip but grants none.
+                uow.documents.carry_acknowledgement(
+                    referrer_id, read=referrer.content_hash(), written=stripped.content_hash()
+                )
                 uow.search.index(stripped)
             if document.path:
                 self._file_store.delete(document.path)
@@ -459,7 +487,9 @@ class DocumentService:
 
     # -- read path ----------------------------------------------------------
 
-    def get(self, doc_id: str, section: str | None = None) -> DocumentView:
+    def get(
+        self, doc_id: str, section: str | None = None, *, acknowledge: bool = True
+    ) -> DocumentView:
         """Return one document in full, regardless of status (``docir get``).
 
         With ``section``, ``body`` carries only that heading and the text under
@@ -477,6 +507,14 @@ class DocumentService:
         the address form :meth:`get_many` takes; supplying both spellings at
         once is refused rather than resolved, since the two disagreeing has no
         reading worth guessing.
+
+        The document is read **from its file**, not from the index, and a whole
+        one is recorded as acknowledged — the read ``--replace-body`` checks the
+        file against, so "refetch with ``docir get``, then repeat" clears its
+        refusal whether or not anything has re-indexed the file. A section read
+        records nothing: the caller has not seen the rest. ``acknowledge=False``
+        is for a reader that is not the caller's eyes — ``docir build`` reads
+        every body to render a site, and nobody read them.
         """
         ref = DocRef.parse(doc_id)
         if ref.section is not None and section is not None:
@@ -484,9 +522,13 @@ class DocumentService:
                 f"{doc_id!r} already names a section; drop --section or the '#' form"
             )
         with self._uow_factory() as uow:
-            return self._deep_read(uow, DocRef(ref.doc_id, ref.section or section))
+            view = self._deep_read(
+                uow, DocRef(ref.doc_id, ref.section or section), acknowledge=acknowledge
+            )
+            uow.commit()
+            return view
 
-    def get_many(self, refs: Sequence[str]) -> DocumentBatch:
+    def get_many(self, refs: Sequence[str], *, acknowledge: bool = True) -> DocumentBatch:
         """Return several documents in full, in one request (``docir get a b``).
 
         The deep read, batched. It exists because process start dominates a
@@ -510,6 +552,9 @@ class DocumentService:
         alone. A *malformed* one still raises, and the asymmetry is the point:
         one is a fact about the corpus that must not cost the caller the four
         documents that did resolve, the other is the caller's own typo.
+
+        Each whole document is read from its file and acknowledged, as
+        :meth:`get` does; ``acknowledge`` is that method's.
         """
         addresses = _unique_refs(refs)
         if not addresses:
@@ -519,7 +564,7 @@ class DocumentService:
         with self._uow_factory() as uow:
             for ref in addresses:
                 try:
-                    documents.append(self._deep_read(uow, ref))
+                    documents.append(self._deep_read(uow, ref, acknowledge=acknowledge))
                 except (DocumentNotFoundError, ValidationError) as exc:
                     # Exactly the two per-reference failures: no such document,
                     # no such heading in it. A broader catch would report a
@@ -527,9 +572,10 @@ class DocumentService:
                     # reads as "somebody deleted it" and sends nobody to the
                     # real fault.
                     missing.append(MissingDocument(ref=ref.to_token(), error=str(exc)))
+            uow.commit()
         return DocumentBatch(documents=tuple(documents), missing=tuple(missing))
 
-    def _deep_read(self, uow: UnitOfWork, ref: DocRef) -> DocumentView:
+    def _deep_read(self, uow: UnitOfWork, ref: DocRef, *, acknowledge: bool) -> DocumentView:
         """One document, whole or narrowed — the body of both ``get`` paths.
 
         Shared so the single and batched reads cannot answer differently: a
@@ -537,7 +583,18 @@ class DocumentService:
         aggregate, and the field it forgot would be missing only when you asked
         for two documents.
         """
-        document = self._require(uow, ref.doc_id)
+        indexed = self._require(uow, ref.doc_id)
+        document = self._read_on_disk(indexed)
+        if (
+            acknowledge
+            and self._acknowledge_reads
+            and ref.section is None
+            and document is not indexed
+        ):
+            shown = document.content_hash()
+            # Written only when it moves, so a repeated read takes no write lock.
+            if uow.documents.acknowledged(ref.doc_id) != shown:
+                uow.documents.acknowledge(ref.doc_id, shown)
         view = DocumentView.from_document(
             document,
             stale=self._is_stale(document),
@@ -1086,6 +1143,23 @@ class DocumentService:
         if indexed.path is None:
             return indexed
         return self._file_store.read(indexed.path)
+
+    def _read_on_disk(self, indexed: Document) -> Document:
+        """What ``get`` shows: the file, or the index row when the file cannot answer.
+
+        Returns ``indexed`` itself — the same object — when it falls back, which
+        is how the caller knows nothing on disk was shown and so nothing may be
+        acknowledged. The fallbacks keep ``get`` answering where it always has:
+        a file gone or unparseable since it was indexed (``check`` names it as
+        ``malformed``), or one whose frontmatter now claims another id.
+        """
+        try:
+            on_disk = self._read_current(indexed)
+        except (DocumentNotFoundError, ValidationError):
+            return indexed
+        if on_disk.id != indexed.id:
+            return indexed
+        return on_disk
 
     def _not_found(self, uow: UnitOfWork, doc_id: str) -> DocumentNotFoundError:
         """The miss, saying so when an empty index is why nothing answered.

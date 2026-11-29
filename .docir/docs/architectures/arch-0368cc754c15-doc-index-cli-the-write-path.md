@@ -14,13 +14,14 @@ id: arch-0368cc754c15
 related:
 - kind: refines
   to: arch-1cfb1b212237
+- adr-895bdabdcd6f
 revoked: '2026-10-16'
 status: active
 tags:
 - architecture
 title: Doc-Index CLI — the write path
 type: architecture
-updated: '2026-10-16'
+updated: '2026-11-29'
 verified_code:
   src/docir/modules/documents/application/services/document_patch.py: 5b7b85ac62c7
   src/docir/modules/documents/application/services/document_service.py: d9af2a92a8ba
@@ -113,8 +114,9 @@ to `title`.
 
 ## Write conflict handling
 
-`update` compares the `content_hash` the index holds against the file's and calls
-the result `disk_diverged`. It is consulted in **one** branch, and that scoping is
+`update` compares the file's `content_hash` with the document's `acknowledged_hash` — the
+version docir last wrote, or last returned in full through `get` — and calls the result
+`disk_diverged` (adr-895bdabdcd6f). It is consulted in **one** branch, and that scoping is
 the rule rather than an oversight.
 
 Every edit is applied to the document *as it is on disk*: the command re-reads the
@@ -126,7 +128,8 @@ only one where divergence means data loss, and the only one that refuses:
 
 ```
 docir update <id> --replace-body --force --body "..."
-  -> error: <id> changed on disk since it was indexed; refetch with docir get <id>
+  -> error: <id> changed on disk since docir last returned or wrote it ...
+docir get <id>          # reads the file, shows the edit, records the read
 ```
 
 It also requires `--force` independently, because overwriting a whole body is worth
@@ -136,11 +139,17 @@ Extending the guard to the other modes would fail writes that lose nothing —
 `--set-title` refusing because someone fixed a typo by hand. `TestDiskDivergenceScoping`
 pins that.
 
-**It is a divergence check, not optimistic concurrency control.** No caller supplies
-a version token, so it cannot see a competing *writer*, only a file that changed
-since it was indexed. The daemon serializes requests, which is what makes that
-adequate in practice; `docir --no-daemon` parallel writers have a small unguarded
-window.
+**The reference is what a caller saw, not the index.** The daemon re-indexes a hand edit
+within a second, so a file-versus-index comparison never fired with the daemon up
+(issue-5e61f46f19f8). No `reindex` advances the acknowledgement; the mechanical rewrites
+(`tag rename`, `delete --force`, `check --fix`) carry it only if it stood at the version they
+rewrote; a `get --section` read and `docir build` record nothing. A document with none falls
+back to the file-versus-index comparison.
+
+**It is still not optimistic concurrency control.** No caller supplies a version token,
+and the acknowledgement is per document, so another caller's read licenses yours. The
+daemon serializes requests, which is what makes that adequate in practice; `docir
+--no-daemon` parallel writers have a small unguarded window.
 
 The variable is `disk_diverged`, not `stale`. In this codebase `stale` means a
 document past its review cadence — a different concept on a different clock.

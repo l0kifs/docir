@@ -442,7 +442,11 @@ def build_peer_reader(home: Path, *, embedder: Embedder, clock: Clock) -> tuple[
         # schedule), and a write would be refused by the read-only connection
         # before it could enqueue anything.
         scheduler = build_scheduler(uow_factory, embedder, background=False)
-        documents = DocumentService(uow_factory, file_store, scheduler, embedder, clock, schema)
+        # A peer's `get` records nothing: its index is someone else's, and the
+        # read-only connection would refuse the write anyway.
+        documents = DocumentService(
+            uow_factory, file_store, scheduler, embedder, clock, schema, acknowledge_reads=False
+        )
         tags = TagService(uow_factory, YamlTagFileStore(settings.tags_path), file_store)
         maintenance = MaintenanceService(
             uow_factory,

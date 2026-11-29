@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `home_origin`, and every write tool's result carries `store` as the CLI's does. In that
   global-fallback case the CLI's own warning sentence also leads the instructions and rides
   on `docir_store_status` and every write result as `warning`; the write still succeeds.
+- **One `docir add` after deleting the index no longer writes two documents**
+  (issue-d75df898a99a). With the daemon running, removing `.docir/index.db*` (by hand or
+  with `git clean -fdX`) and then running one `docir add` left two identical files under two
+  ids. The command exited 0 and `docir check` reported nothing. The daemon kept using the
+  deleted index and failed the commit after writing the file, and the client resent the
+  crashed request to a fresh daemon, which indexed the leftover file and wrote the document
+  again. The daemon now notices its index file was deleted or replaced and hands the command
+  to a replacement daemon that rebuilds the index. A command the daemon had already started
+  is never sent twice: if the daemon dies mid-command, the command fails naming the daemon
+  log. A failed `add` removes the file it wrote, and the docs watcher no longer stops on a
+  database error.
 
 ## [0.30.4] - 2026-10-21
 

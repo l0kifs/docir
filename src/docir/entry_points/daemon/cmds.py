@@ -85,6 +85,7 @@ def stop() -> None:
 
 def _run_server(settings: Settings) -> None:
     from docir.entry_points.composition import InProcessExecutor, build_container
+    from docir.entry_points.daemon.index_guard import IndexIdentityGuard
 
     # Only the daemon watches: `watchfiles` and the `anyio` it pulls in cost
     # every client command ~30ms of imports when this sat at module scope.
@@ -97,8 +98,12 @@ def _run_server(settings: Settings) -> None:
     container = build_container(settings, background_embeddings=True)
     lifecycle.write_pid(settings, schema_digest)
     # Wrapped once, shared by both callers. The server serializes clients; the
-    # watcher is a second writer on another thread, and SQLite has one.
-    executor = SerializingExecutor(InProcessExecutor(container.dispatcher))
+    # watcher is a second writer on another thread, and SQLite has one. The
+    # index guard sits inside the lock and is built after the container opened
+    # the index, so it records the file the engine holds (issue-d75df898a99a).
+    executor = SerializingExecutor(
+        IndexIdentityGuard(settings, InProcessExecutor(container.dispatcher))
+    )
     watcher = DocsWatcher(settings, executor) if settings.watch else None
     # Opt-in, and only here: the CLI reads the answer this leaves behind rather
     # than making a network call of its own (DOCIR_UPDATE_CHECK=1).

@@ -197,6 +197,31 @@ class DaemonTimeoutError(DaemonError):
     """
 
 
+class DaemonCrashError(DaemonError):
+    """The daemon took the request and then closed the connection unanswered.
+
+    The sibling of :class:`DaemonTimeoutError`, and never retried for the same
+    reason: the daemon acknowledges a request before it runs it, so a close
+    *after* that frame means the command started and died partway. It used to
+    read as "never landed" and be resent, and for ``add`` that was a second
+    document — the first daemon had written its file before its commit failed
+    (issue-d75df898a99a). A close with no frame at all is still the plain,
+    resendable :class:`DaemonError`.
+    """
+
+
+class DaemonIndexReplacedError(DaemonError):
+    """The index the daemon opened is no longer the file at the index path.
+
+    The index is derived and gitignored, so deleting it is ordinary
+    (``git clean -fdX``). A daemon's open connections keep the deleted file, so
+    it answered reads from an index nobody could see and refused every write.
+    The daemon checks before each request and refuses it *unexecuted* under
+    this name, which is what makes it the one refusal ``SocketExecutor`` may
+    answer by respawning and resending.
+    """
+
+
 # --- Agent instruction setup -----------------------------------------------
 
 

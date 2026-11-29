@@ -31,6 +31,14 @@ The CLI is the only write path, so every rule these paths break is one nothing e
   id are invisible in the index (it dedupes by primary key). That scan is the merge-into-`main`
   guard; `docir check --strict` exits 1 for CI.
 
+- **A create whose commit fails takes its file back (issue-d75df898a99a).** `add` writes the
+  file before the index commit, so a commit that fails — a readonly or deleted index, a
+  locked one — left a document the caller was told does not exist, and the next rebuild
+  indexed it: retrying the same `add` then made two. `DocumentService.add` deletes the file it
+  just wrote on any exception between the write and the commit, so a refused create leaves
+  nothing a `reindex` can find. Only the create: an edit rewrites a file that already existed,
+  and putting the old bytes back is a different, riskier operation.
+
 - **The stale-write guard covers `--replace-body` only, and that is the rule, not an
   oversight.** `update` computes `disk_diverged` (index `content_hash` vs the file's) and
   consults it in one branch. Every edit is applied to the document *as it is on disk*, so a

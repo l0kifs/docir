@@ -35,7 +35,6 @@ from pathlib import Path
 from watchfiles import Change, DefaultFilter, watch
 
 from docir.config.settings import Settings
-from docir.platform.errors import DocirError
 from docir.platform.transport.messages import Request, RequestExecutor
 
 #: How long a burst of writes is allowed to settle before one reindex runs.
@@ -134,12 +133,17 @@ class DocsWatcher:
         that raise would end the thread silently, leaving a daemon that looks
         healthy and has stopped watching, which is worse than a stale index
         because nothing would ever say so.
+
+        Every exception, not only a ``DocirError``: the one that did end the
+        thread was ``sqlite3.OperationalError`` from an index deleted under the
+        daemon (issue-d75df898a99a), and a database error is no less transient
+        here than a parse error — the next command replaces the daemon.
         """
         request = Request(command="reindex", payload={"changed_only": True})
         try:
             response = self._executor.execute(request)
-        except DocirError as exc:
-            print(f"[watch] reindex failed: {exc}", flush=True)
+        except Exception as exc:  # the thread must outlive any one batch
+            print(f"[watch] reindex failed: {type(exc).__name__}: {exc}", flush=True)
             return
         if not response.ok:
             error = response.error or {}

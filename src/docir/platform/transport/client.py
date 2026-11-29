@@ -15,6 +15,12 @@ budget could never express: the most expensive request docir makes is the
 ``reindex`` that ``docir self upgrade`` runs, whose cost is the size of the
 corpus, and it was bounded by a number chosen for an ordinary command — past
 roughly 1,500 documents the upgrade could not finish at all (adr-56d29d521620).
+
+The daemon's first frame is a keepalive sent the moment it has read the request
+and before it runs any of it, and that frame is what makes a dropped connection
+answerable. Closed before it, the request never ran and resending is safe;
+closed after it, the command started and died partway, and resending it is how
+one ``docir add`` wrote two documents (issue-d75df898a99a).
 """
 
 from __future__ import annotations
@@ -22,7 +28,7 @@ from __future__ import annotations
 import socket
 from pathlib import Path
 
-from docir.platform.errors import DaemonError, DaemonTimeoutError
+from docir.platform.errors import DaemonCrashError, DaemonError, DaemonTimeoutError
 from docir.platform.transport.messages import Request, Response
 from docir.platform.transport.protocol import is_keepalive, recv_json, send_json
 
@@ -57,11 +63,13 @@ class DaemonClient:
         """Send a request and return the daemon's response.
 
         Raises :class:`DaemonError` when the request never landed (no socket,
-        refused, peer gone) — safe for the caller to respawn and retry — and
-        :class:`DaemonTimeoutError` when it landed and the daemon then went
-        silent, which is not safe to retry.
+        refused, peer gone before acknowledging it) — safe for the caller to
+        respawn and retry — and, when it landed, :class:`DaemonTimeoutError` if
+        the daemon then went silent or :class:`DaemonCrashError` if it closed
+        the connection unanswered. Neither of those is safe to retry.
         """
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        acknowledged = [False]
         try:
             sock.settimeout(_CONNECT_TIMEOUT)
             try:
@@ -73,7 +81,7 @@ class DaemonClient:
             sock.settimeout(self._request_timeout)
             try:
                 send_json(sock, request.to_dict())
-                reply = self._await_response(sock)
+                reply = self._await_response(sock, acknowledged)
             except TimeoutError as exc:
                 raise DaemonTimeoutError(
                     f"the daemon went silent on '{request.command}': no frame for "
@@ -84,22 +92,37 @@ class DaemonClient:
                     "--no-daemon to run the command in-process."
                 ) from exc
             except OSError as exc:
+                if acknowledged[0]:
+                    raise _crashed(request) from exc
                 raise DaemonError(f"daemon socket error: {exc}") from exc
         finally:
             sock.close()
         if reply is None:
+            if acknowledged[0]:
+                raise _crashed(request)
             raise DaemonError("daemon closed the connection without responding")
         return Response.from_dict(reply)
 
     @staticmethod
-    def _await_response(sock: socket.socket) -> dict[str, object] | None:
+    def _await_response(sock: socket.socket, acknowledged: list[bool]) -> dict[str, object] | None:
         """Read frames until the response arrives, discarding keepalives.
 
         Each ``recv_json`` re-arms the socket's timeout, so the budget applies
         per frame. That is the whole mechanism: the deadline is never computed,
-        it is simply never reached while the daemon keeps talking.
+        it is simply never reached while the daemon keeps talking. The first
+        keepalive also flips ``acknowledged``: from then on the request is the
+        daemon's, and a dropped connection is a crash rather than a miss.
         """
         while True:
             reply = recv_json(sock)
             if reply is None or not is_keepalive(reply):
                 return reply
+            acknowledged[0] = True
+
+
+def _crashed(request: Request) -> DaemonCrashError:
+    return DaemonCrashError(
+        f"the daemon failed while running '{request.command}' and closed the connection "
+        "without answering. It had already started the command, so it was not resent: a "
+        "write may have partly landed. Read the store before retrying (`docir check`)."
+    )

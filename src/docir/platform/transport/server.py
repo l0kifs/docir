@@ -80,17 +80,27 @@ class DaemonServer:
             send_json(conn, Response(ok=True, data={"stopped": True}).to_dict())
             self._running = False
             return
-        response = self._execute_while_answering(conn, request)
+        # The acknowledgement, before any of the work: it is how the client
+        # tells a request that never ran (no frame, safe to resend) from one
+        # that started and died (resending it duplicated an `add`,
+        # issue-d75df898a99a). It is an ordinary keepalive, so the wire format
+        # does not change.
+        answering = self._keepalive(conn)
+        response = self._execute_while_answering(conn, request, answering=answering)
         send_json(conn, response.to_dict())
 
-    def _execute_while_answering(self, conn: socket.socket, request: Request) -> Response:
+    def _execute_while_answering(
+        self, conn: socket.socket, request: Request, *, answering: bool
+    ) -> Response:
         """Run the request on a worker thread, keeping the connection alive.
 
         The worker's exception is re-raised here rather than turned into an
-        error response, so a crash still closes the connection without a reply —
-        which is what tells ``SocketExecutor`` the daemon is broken and the
-        request is safe to respawn and retry. Swallowing it into an ``ok=False``
-        would make an unhandled crash indistinguishable from a domain error.
+        error response, so a crash still closes the connection without a reply,
+        and ends the daemon — which the next command respawns. The client has
+        already been acknowledged by then, so it reports the crash and does
+        **not** resend: the command started, and may have written. Swallowing it
+        into an ``ok=False`` would make an unhandled crash indistinguishable
+        from a domain error.
         """
         outcome: list[Response] = []
         failure: list[BaseException] = []
@@ -103,7 +113,6 @@ class DaemonServer:
 
         worker = threading.Thread(target=run, name="docir-request", daemon=True)
         worker.start()
-        answering = True
         while True:
             worker.join(self._keepalive_interval)
             if not worker.is_alive():

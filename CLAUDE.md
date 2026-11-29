@@ -265,6 +265,8 @@ enough to stop a wrong edit and never enough to argue with.
   the ~104-char `AF_UNIX` limit.
 - Connect and reply are timed separately and raise **different** exceptions: a refused connect is
   retried, an unanswered reply is never resent. Do not collapse either pair.
+- A request the daemon acknowledged is never resent, even when it crashed; one refused
+  unexecuted because its index file was replaced is resent to a fresh daemon.
 - The daemon keepalives while a request runs, so the reply timeout bounds **silence, not work** —
   a slow corpus is never answered with a bigger number.
 - The daemon watches `docs/` and reindexes what changes; the watcher and the socket server share

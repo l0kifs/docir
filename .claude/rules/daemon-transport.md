@@ -40,9 +40,26 @@ The daemon is a cache for a warm model and a lock for SQLite, nothing else. Ever
   Two details are load-bearing: the request runs on a worker thread (safe because the watcher
   already executes off the main thread through the same `SerializingExecutor`), and the
   worker's exception is **re-raised**, not turned into an `ok=False` — the connection closing
-  without a reply is what tells `SocketExecutor` the daemon is broken and the request is safe
-  to respawn and retry. A client that gave up only stops the keepalives; the work is one
-  transaction and is never abandoned halfway.
+  without a reply is what tells `SocketExecutor` the daemon is broken. A client that gave up
+  only stops the keepalives; the work is one transaction and is never abandoned halfway.
+
+- **A request the daemon took is never resent; one it refused unexecuted is
+  (issue-d75df898a99a).** The server sends a keepalive the moment it has read a request,
+  before running any of it. A close with no frame means it never ran — a plain `DaemonError`,
+  respawned and resent. A close *after* that frame is a `DaemonCrashError` and is not: it
+  used to read as "never landed", and when the index had been deleted under the daemon, an
+  `add` wrote its file, died at the commit, and the resend wrote it again under a second id.
+  The daemon is the one that can tell, so it checks: `IndexIdentityGuard` records the device
+  and inode of the index the container opened and refuses any request once the file at the
+  path differs (`rm index.db*`, `git clean -fdX`), *before* running it, as a
+  `DaemonIndexReplacedError` response — the one `ok=False` `SocketExecutor` answers by
+  replacing the daemon and resending, since the replacement rebuilds the index from the
+  files. The guard sits inside the `SerializingExecutor`, so the watcher's reindex is refused
+  the same way, and the watcher survives *any* exception, not only a `DocirError` — a
+  database error is what ended it. Backstop: a create whose commit fails deletes the file it
+  just wrote, so nothing a rebuild can index outlives a refused `add`. Consequence: an
+  unhandled daemon crash is now an error the user sees rather than a silent respawn — which
+  is honest, and also exposes whatever the resend used to hide.
 
 - **The daemon watches `docs/` and reindexes what changes, and both halves of that
   are load-bearing.** Hand-editing is *permitted* (the README's by-hand table), so the

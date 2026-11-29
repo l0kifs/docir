@@ -236,11 +236,20 @@ class DocumentService:
             # Before the file is written, so a refusal leaves nothing behind.
             body_notice = self._validator.check_body_size(document)
             path = self._file_store.write(document, create=True)
-            document = document.with_updates(path=path)
-            save_with_mentions(uow, document, self._prefixes)
-            uow.search.index(document)
-            uow.embeddings.mark_dirty(document.id)
-            uow.commit()
+            # The file lands before the commit, so a commit that fails would
+            # leave a document the caller was told does not exist — and the
+            # next rebuild indexes it, so a retry of the same `add` makes two
+            # (issue-d75df898a99a). Taken back here, nothing a reindex can
+            # find survives a refused create.
+            try:
+                document = document.with_updates(path=path)
+                save_with_mentions(uow, document, self._prefixes)
+                uow.search.index(document)
+                uow.embeddings.mark_dirty(document.id)
+                uow.commit()
+            except BaseException:
+                self._file_store.delete(path)
+                raise
 
         self._schedule_embedding(document.id, wait=request.wait_embeddings)
         return DocumentView.from_document(

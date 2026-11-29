@@ -1,8 +1,10 @@
 """The :class:`SocketExecutor` — a RequestExecutor backed by the daemon.
 
 Forwards each request over the socket. If the socket turns out stale mid-call,
+or the daemon refuses the request because its index file was deleted under it,
 it respawns once and retries, so a transient daemon outage never hard-fails a
-command.
+command. Both are answers about a request that never ran; one the daemon took
+and then dropped is not, and is never sent twice.
 
 :func:`start_daemon_executor` is how both entry points ask for one: it starts
 the daemon and hands back ``None`` rather than raising when it will not start,
@@ -13,7 +15,12 @@ from __future__ import annotations
 
 from docir.config.settings import NO_DAEMON_ENV, Settings
 from docir.entry_points.daemon.lifecycle import ensure_running, stop
-from docir.platform.errors import DaemonError, DaemonTimeoutError
+from docir.platform.errors import (
+    DaemonCrashError,
+    DaemonError,
+    DaemonIndexReplacedError,
+    DaemonTimeoutError,
+)
 from docir.platform.transport.client import DaemonClient
 from docir.platform.transport.messages import Request, RequestExecutor, Response
 
@@ -28,18 +35,40 @@ class SocketExecutor(RequestExecutor):
     def execute(self, request: Request) -> Response:
         ensure_running(self._settings)
         try:
-            return self._client.send(request)
+            response = self._client.send(request)
         except DaemonTimeoutError:
             # The daemon has the request and may still be executing it. The
             # retry below would kill it mid-write and send the command again —
             # for `add` that is a second document, so surface the timeout.
             raise
+        except DaemonCrashError as exc:
+            # The daemon took the request and died running it. Resending is
+            # exactly how one `add` wrote two documents (issue-d75df898a99a);
+            # the daemon's own traceback is the one thing worth adding.
+            raise DaemonCrashError(
+                f"{exc} The daemon's error is in {self._settings.log_path}."
+            ) from exc
         except DaemonError:
             # Stale socket or dead peer: nothing landed, so clean up and
             # respawn once.
-            stop(self._settings)
-            ensure_running(self._settings)
-            return self._client.send(request)
+            return self._respawn_and_resend(request)
+        if _refused_unexecuted(response):
+            # Its index file was deleted under it: refused before it ran, so a
+            # fresh daemon — which rebuilds the index from the files — may run it.
+            return self._respawn_and_resend(request)
+        return response
+
+    def _respawn_and_resend(self, request: Request) -> Response:
+        stop(self._settings)
+        ensure_running(self._settings)
+        return self._client.send(request)
+
+
+def _refused_unexecuted(response: Response) -> bool:
+    """Whether the daemon declined the request because its index was replaced."""
+    return not response.ok and (response.error or {}).get("type") == (
+        DaemonIndexReplacedError.__name__
+    )
 
 
 def start_daemon_executor(settings: Settings) -> RequestExecutor | None:

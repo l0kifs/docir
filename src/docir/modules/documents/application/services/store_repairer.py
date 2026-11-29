@@ -182,6 +182,11 @@ class StoreRepairer:
                 based = document.with_updates(code_baseline=baseline)
                 self._file_store.write(based)
                 save_with_mentions(uow, based, self._prefixes)
+                # A repair is docir's own write and reports ids, not bodies: it
+                # carries an acknowledgement across itself and grants none.
+                uow.documents.carry_acknowledgement(
+                    document.id, read=document.content_hash(), written=based.content_hash()
+                )
                 uow.search.index(based)
                 actions.append(
                     RepairAction(
@@ -330,6 +335,9 @@ class StoreRepairer:
                 repaired = document.with_updates(related=kept)
                 self._file_store.write(repaired)
                 save_with_mentions(uow, repaired, self._prefixes)
+                uow.documents.carry_acknowledgement(
+                    document.id, read=document.content_hash(), written=repaired.content_hash()
+                )
                 uow.search.index(repaired)
                 actions.append(
                     RepairAction(

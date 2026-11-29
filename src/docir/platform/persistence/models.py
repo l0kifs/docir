@@ -49,6 +49,13 @@ class DocumentRow(Base):
     # Indexed because `orphan` reads it for every document in the corpus and
     # `query --expr "isolated"` is how the exemptions are audited.
     isolated: Mapped[str] = mapped_column(String, nullable=False, default="")
+    # The `content_hash` of the version docir last wrote, or last returned in
+    # full through `get` — what `--replace-body` checks the file against
+    # (adr-895bdabdcd6f). Deliberately absent from `save`: a rebuild or the daemon's
+    # watcher re-indexing a hand edit must not advance it, or the guard goes
+    # blind to exactly the edit it exists to protect. Null means docir has no
+    # record, and the guard falls back to comparing the file with the index.
+    acknowledged_hash: Mapped[str | None] = mapped_column(String, nullable=True)
 
     tags: Mapped[list[DocumentTagRow]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True

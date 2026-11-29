@@ -7,10 +7,12 @@ with the trimming rules and the TTY-aware output decision.
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 
 import pytest
+from rich.console import Console
 
 from docir.config.settings import Settings
 from docir.entry_points.cli import rendering
@@ -475,3 +477,98 @@ class TestRenderDoctor:
         store = {**self._report()["store"], "schema_loads": False}
         rendering.render_doctor(self._report(store=store))
         assert "schema will not load" in capsys.readouterr().out
+
+
+class TestADocumentTablePrintsEveryIdWhole:
+    """issue-ae38739a68d4: below ~120 columns Rich shrank the id column to `adr-449f…`,
+    and the id is the one value the next command (`docir get`) needs whole.
+
+    Rendered on a console of a fixed width rather than the suite's pinned 500,
+    since the defect only exists where the terminal is narrower than the table.
+    """
+
+    # Both id shapes, a schema-defined prefix longer than `adr`, and the graph
+    # and stale markers riding on the id cell.
+    VIEWS = (
+        {
+            "id": "adr-449f9e5ad9d5",
+            "type": "decision",
+            "status": "superseded",
+            "title": "Ids come from one atomic upsert on the counter",
+            "description": "Allocate ids from id_sequences in one upsert, never by scanning",
+            "score": 0.0328,
+            "similarity": 0.4512,
+            "matched_section": "Consequences",
+            "via_graph": True,
+            "stale": True,
+        },
+        {
+            "id": "adr-0007",
+            "type": "decision",
+            "status": "accepted",
+            "title": "Sequential ids",
+            "description": "d",
+            "score": 0.02,
+        },
+        {
+            "id": "release_note-7f2f73d6941c",
+            "type": "release_note",
+            "status": "published",
+            "title": "0.30.4",
+            "description": "",
+            "score": 0.01,
+        },
+    )
+
+    def _render(self, width: int, monkeypatch: pytest.MonkeyPatch) -> str:
+        sink = io.StringIO()
+        monkeypatch.setattr(
+            rendering, "console", Console(width=width, file=sink, color_system=None)
+        )
+        rendering.render_document_list(self.VIEWS)
+        return sink.getvalue()
+
+    @pytest.mark.parametrize("width", [60, 80, 100])
+    def test_every_id_is_printed_whole(self, width: int, monkeypatch: pytest.MonkeyPatch) -> None:
+        out = self._render(width, monkeypatch)
+        assert "adr-449f9e5ad9d5 ↗ ⚠" in out
+        assert "adr-0007" in out
+        assert "release_note-7f2f73d6941c" in out
+        assert "…" not in out
+
+    @pytest.mark.parametrize("width", [60, 80, 100])
+    def test_the_table_fits_the_console(self, width: int, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Fitting the id by overflowing the terminal would only move the break:
+        # the terminal would then wrap every row of the table instead.
+        out = self._render(width, monkeypatch)
+        assert max(len(line) for line in out.splitlines()) <= width
+
+    @pytest.mark.parametrize("width", [60, 80, 100])
+    def test_the_title_is_never_dropped(self, width: int, monkeypatch: pytest.MonkeyPatch) -> None:
+        out = self._render(width, monkeypatch)
+        assert "title" in out.splitlines()[1]
+        assert "Sequential ids" in out
+
+    @pytest.mark.parametrize(
+        ("width", "hidden"),
+        [
+            (60, "type, status, description, score, sim, matched section"),
+            (80, "type, status, score, sim, matched section"),
+            (100, "type, score, sim, matched section"),
+        ],
+    )
+    def test_the_columns_given_up_go_in_order_and_are_named(
+        self, width: int, hidden: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = " ".join(self._render(width, monkeypatch).split())
+        assert f"hidden at this width: {hidden} (widen the terminal, or pass --json)" in out
+
+    def test_a_wide_console_shows_every_column_and_no_note(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        out = self._render(200, monkeypatch)
+        header = out.splitlines()[1]
+        for column in ("id", "type", "status", "title", "description", "score", "sim"):
+            assert column in header
+        assert "matched section" in out
+        assert "hidden" not in out

@@ -31,18 +31,48 @@ The CLI is the only write path, so every rule these paths break is one nothing e
   id are invisible in the index (it dedupes by primary key). That scan is the merge-into-`main`
   guard; `docir check --strict` exits 1 for CI.
 
+- **A create whose commit fails takes its file back (issue-d75df898a99a).** `add` writes the
+  file before the index commit, so a commit that fails — a readonly or deleted index, a
+  locked one — left a document the caller was told does not exist, and the next rebuild
+  indexed it: retrying the same `add` then made two. `DocumentService.add` deletes the file it
+  just wrote on any exception between the write and the commit, so a refused create leaves
+  nothing a `reindex` can find. Only the create: an edit rewrites a file that already existed,
+  and putting the old bytes back is a different, riskier operation.
+
 - **The stale-write guard covers `--replace-body` only, and that is the rule, not an
-  oversight.** `update` computes `disk_diverged` (index `content_hash` vs the file's) and
-  consults it in one branch. Every edit is applied to the document *as it is on disk*, so a
-  metadata patch or a section edit **composes** with an out-of-band change and cannot destroy
-  it; `--replace-body` is the only mode that discards the on-disk body, so it is the only one
-  where divergence means data loss. Extending the guard would fail writes that lose nothing —
-  `--set-title` refusing because someone fixed a typo by hand. Pinned by
-  `TestDiskDivergenceScoping`. Note it is a *divergence* check, not optimistic concurrency
-  control: no caller supplies a version token, so it cannot see a competing writer (the daemon
-  serializes requests; `--no-daemon` parallel writers have a small unguarded window).
+  oversight.** `update` computes `disk_diverged` and consults it in one branch. Every edit is
+  applied to the document *as it is on disk*, so a metadata patch or a section edit
+  **composes** with an out-of-band change and cannot destroy it; `--replace-body` is the only
+  mode that discards the on-disk body, so it is the only one where divergence means data
+  loss. Extending the guard would fail writes that lose nothing — `--set-title` refusing
+  because someone fixed a typo by hand. Pinned by `TestDiskDivergenceScoping`.
   The variable is `disk_diverged`, not `stale` — in this codebase `stale` means a document
   past its review cadence, a different concept on a different clock.
+  **What it compares the file against is `acknowledged_hash`, never the index
+  (adr-895bdabdcd6f).** The index is what the daemon's watcher keeps catching up: it runs
+  `reindex --changed` within a second of a hand edit, so a guard comparing file and index
+  never fired with the daemon up, and a forced replace erased the edit with exit 0
+  (issue-5e61f46f19f8). `acknowledged_hash` is the version docir last **wrote** (`add`,
+  `update`, `archive`, `unarchive` — their reply carries the whole document) or last
+  **returned in full** (`get`, single or batched — which therefore reads the *file*: from the
+  index, the refetch the refusal asks for showed the version without the edit and the refusal
+  never cleared without a `reindex`). Five things are load-bearing. `save` never writes it,
+  so a rebuild or the watcher cannot advance it and a rebuild keeps it for every surviving id.
+  The mechanical rewrites (`tag rename`/`rm --force`, `delete --force`'s edge strip,
+  `check --fix`, and `archive`/`unarchive`) start from the **file**, never the index row —
+  built from the row, they wrote an unindexed hand edit over with the remembered copy — and
+  the first group **carry** it — `carry_acknowledgement` moves it only if it stood at the
+  version they rewrote — because their reply names ids, not bodies: they keep a caller's read
+  valid and grant none. `get --section` and `docir build` (`acknowledge: false`) do not
+  acknowledge: nobody saw the whole body. A peer's reader is built with
+  `acknowledge_reads=False` (adr-fb938175f72a). And a document with **none** — new to the
+  index, or after the index was deleted — is refused a whole-body replace until it is read.
+  Falling back to the file-versus-index comparison there was blind for the same reason the
+  old guard was: a hand edit made before anybody read it, which the watcher re-indexed, was
+  erased with exit 0.
+  It is still not optimistic concurrency control: the record is per document, not per
+  caller, so another agent's read licenses yours; the daemon serializes requests, and
+  `--no-daemon` parallel writers keep a small unguarded window.
   **The guard is only honest while the file and the index can agree**, which is why
   `Document.__post_init__` drops a repeated tag, glob or identical edge (issue-413546da5db7).
   The index stores each as a set; a file repeating one hashed differently from its own index

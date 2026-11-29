@@ -343,3 +343,85 @@ class TestEmbedderSelection:
         with pytest.warns(RuntimeWarning, match="shared words rather than meaning"):
             embedder = build_embedder()
         assert embedder.model_id.startswith("deterministic-hash")
+
+
+class _InterleavingEmbedder(_CountingEmbedder):
+    """Runs ``during`` the first time it embeds a text containing ``trigger``.
+
+    The model is where a drain spends its time, so whatever another request
+    does while a drain is busy happens *inside* an ``embed`` call — this is
+    that moment, made deterministic.
+    """
+
+    def __init__(self, trigger: str, during: Callable[[], None]) -> None:
+        super().__init__()
+        self._trigger = trigger
+        self._during = during
+        self._fired = False
+
+    def embed(self, text: str) -> Embedding:
+        if not self._fired and self._trigger in text:
+            self._fired = True
+            self._during()
+        return super().embed(text)
+
+
+class TestTheDrainHoldsNoLockWhileTheModelRuns:
+    """A fresh index embedded the whole corpus in one transaction.
+
+    From the first vector written to the commit, the drain held SQLite's write
+    lock through every inference after it — minutes on a real model — and every
+    other request on the store failed with ``database is locked`` once its busy
+    timeout ran out (issue-88d8fcb20296).
+    """
+
+    def test_another_writer_gets_the_lock_mid_drain(
+        self, uow_factory: Factory, settings: Settings
+    ) -> None:
+        import sqlite3
+
+        _save(uow_factory, "adr-0001", "first body")
+        _save(uow_factory, "adr-0002", "second body")
+        outcome: list[str] = []
+
+        def write_elsewhere() -> None:
+            con = sqlite3.connect(settings.database_url.removeprefix("sqlite:///"), timeout=0.2)
+            try:
+                con.execute("BEGIN IMMEDIATE")
+                con.rollback()
+                outcome.append("written")
+            except sqlite3.OperationalError as exc:
+                outcome.append(str(exc))
+            finally:
+                con.close()
+
+        # The second document is embedded after the first one's vectors were
+        # written, which is when the single-transaction drain held the lock.
+        drained = drain_dirty(uow_factory, _InterleavingEmbedder("second body", write_elsewhere))
+
+        assert outcome == ["written"]
+        assert drained.documents == 2
+
+    def test_a_document_edited_while_the_model_ran_stays_dirty(self, uow_factory: Factory) -> None:
+        _save(uow_factory, "adr-0001", "old text")
+        drain_dirty(
+            uow_factory,
+            _InterleavingEmbedder("old text", lambda: _save(uow_factory, "adr-0001", "new text")),
+        )
+
+        with uow_factory() as uow:
+            assert "adr-0001" in list(uow.embeddings.dirty_ids("deterministic-64"))
+
+    def test_a_drain_that_stops_keeps_what_it_finished(self, uow_factory: Factory) -> None:
+        _save(uow_factory, "adr-0001", "first body")
+        _save(uow_factory, "adr-0002", "second body")
+
+        def fail() -> None:
+            raise RuntimeError("model crashed")
+
+        with pytest.raises(RuntimeError):
+            drain_dirty(uow_factory, _InterleavingEmbedder("second body", fail))
+
+        with uow_factory() as uow:
+            dirty = list(uow.embeddings.dirty_ids("deterministic-64"))
+        assert dirty == ["adr-0002"]

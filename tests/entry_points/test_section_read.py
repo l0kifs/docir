@@ -30,7 +30,7 @@ from typer.testing import CliRunner
 from docir.config.settings import Settings
 from docir.entry_points.cli.app import app
 from docir.entry_points.composition import Container, InProcessExecutor
-from docir.entry_points.mcp.server import build_mcp_server
+from docir.entry_points.mcp.server import ServedStore, build_mcp_server
 from docir.modules.documents.api import describe_schema, load_schema
 
 runner = CliRunner()
@@ -182,6 +182,7 @@ class TestMcp:
             describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
             diagnose=lambda: {"ok": True, "findings": []},
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
 
     def _call(self, server, args: dict[str, Any]) -> Any:
@@ -264,6 +265,7 @@ class TestTheRoundTripIsRefusedRatherThanDuplicated:
             describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
             diagnose=lambda: {"ok": True, "findings": []},
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
         doc = container.dispatcher.dispatch(
             "add",
@@ -393,6 +395,7 @@ class TestRemoveSection:
             describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
             diagnose=lambda: {"ok": True, "findings": []},
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
         doc = container.dispatcher.dispatch(
             "add",
@@ -428,6 +431,7 @@ class TestRemoveSection:
             describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
             diagnose=lambda: {"ok": True, "findings": []},
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
         doc = container.dispatcher.dispatch(
             "add",
@@ -459,6 +463,7 @@ def _mcp_update(container: Container, settings: Settings, args: dict[str, Any]) 
         describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
         diagnose=lambda: {"ok": True, "findings": []},
         version="0.0.0-test",
+        store=ServedStore.of(settings),
     )
 
     async def _session() -> Any:

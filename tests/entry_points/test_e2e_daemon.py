@@ -23,7 +23,7 @@ from docir.config.settings import DEFAULT_REQUEST_TIMEOUT, EMBED_THREADS_ENV, Se
 from docir.entry_points.composition import Container, InProcessExecutor, build_container
 from docir.entry_points.daemon import lifecycle, socket_executor
 from docir.entry_points.daemon.socket_executor import SocketExecutor
-from docir.platform.errors import DaemonError, DaemonTimeoutError
+from docir.platform.errors import DaemonCrashError, DaemonError, DaemonTimeoutError
 from docir.platform.transport import client as client_module
 from docir.platform.transport.client import DaemonClient
 from docir.platform.transport.messages import Request, RequestExecutor, Response
@@ -326,14 +326,15 @@ class TestKeepaliveBoundsSilenceNotWork:
         self, settings: Settings
     ) -> None:
         # Running the work on a thread must not turn an unhandled crash into an
-        # `ok=False` response: the closed connection is what tells SocketExecutor
-        # the daemon is broken and the request is safe to respawn and retry.
+        # `ok=False` response: the closed connection is what tells the client
+        # the daemon is broken. The daemon had acknowledged the request first,
+        # so it is a crash, never resent — resending one duplicated an `add`
+        # (issue-d75df898a99a).
         with (
             self._serving(settings, _ExplodingExecutor(), keepalive_interval=0.05),
-            pytest.raises(DaemonError) as raised,
+            pytest.raises(DaemonCrashError),
         ):
             DaemonClient(settings.socket_path, request_timeout=5.0).send(Request(command="reindex"))
-        assert not isinstance(raised.value, DaemonTimeoutError)
 
 
 class _ScriptedClient:

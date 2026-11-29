@@ -76,7 +76,7 @@ class DocumentPatch:
         #: recompute and the automatic withdrawal of a verification.
         self.content_changed = False
 
-    def stage(self, uow: UnitOfWork, *, disk_diverged: bool) -> None:
+    def stage(self, uow: UnitOfWork, *, disk_diverged: bool, unread: bool = False) -> None:
         """Decide every change this request makes, in the one order that is correct.
 
         The verification steps run **after** both the metadata and the body,
@@ -85,7 +85,7 @@ class DocumentPatch:
         staged.
         """
         self.content_changed = self._apply_metadata(uow)
-        self.content_changed |= self._apply_body(disk_diverged)
+        self.content_changed |= self._apply_body(disk_diverged, unread=unread)
         if self.content_changed:
             self._revoke_verification()
         self._record_verified_content()
@@ -382,12 +382,13 @@ class DocumentPatch:
         self._validator.validate_relation_kinds(target_type, refs, id_to_type)
         self.changes["related"] = refs
 
-    def _apply_body(self, disk_diverged: bool) -> bool:
+    def _apply_body(self, disk_diverged: bool, *, unread: bool = False) -> bool:
         """Stage a body edit (at most one mode); return whether the body moved.
 
-        ``disk_diverged`` is consulted only by ``replace_body`` — see
-        :meth:`DocumentService.update` for why that is the only mode it can
-        apply to. The
+        ``disk_diverged`` — the file no longer hashes to what docir last wrote or
+        returned in full (adr-895bdabdcd6f) — is consulted only by
+        ``replace_body``; see :meth:`DocumentService.update` for why that is the
+        only mode it can apply to. The
         parameter is named for what it measures rather than "stale", which in
         this codebase means a document past its review cadence: a different
         concept on a different clock.
@@ -420,10 +421,21 @@ class DocumentPatch:
                 raise ValidationError(
                     "--replace-body requires --force (it overwrites the whole body)"
                 )
+            if unread:
+                # No write and no full read since the index was built: nothing
+                # says what the caller has seen, and the index cannot stand in
+                # for it — the watcher re-indexes a hand edit within a second.
+                raise StaleWriteError(
+                    f"docir has not shown {self._base.id!r} to anyone since its index was "
+                    f"built (a fresh clone, a pull, a rebuilt index), so it cannot tell "
+                    f"what a whole-body replace would discard; read it with "
+                    f"`docir get {self._base.id}`, then repeat the replace"
+                )
             if disk_diverged:
                 raise StaleWriteError(
-                    f"{self._base.id!r} changed on disk since it was indexed; "
-                    f"refetch with `docir get {self._base.id}` before replacing the body"
+                    f"{self._base.id!r} changed on disk since docir last returned or wrote "
+                    f"it (a hand edit, a merge or a pull); read it with "
+                    f"`docir get {self._base.id}`, then repeat the replace with that in mind"
                 )
             self.changes["body"] = self._request.replace_body
             return True

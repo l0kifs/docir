@@ -168,11 +168,6 @@ def warn_on_global_fallback() -> None:
     at any point. Only this case warns: outside a repository the global store is
     unambiguous, and warning on correct usage is how a check gets ignored.
     """
-    settings = get_state().settings
-    if not settings.is_unintended_global_fallback():
-        return
-    rendering.render_warning(
-        f"using the global store {settings.home} — this directory is inside a "
-        "git repository with no .docir/. Run `docir init` to scope docs to the repo, "
-        "or set DOCIR_HOME to silence this."
-    )
+    warning = get_state().settings.global_fallback_warning()
+    if warning:
+        rendering.render_warning(warning)

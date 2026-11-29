@@ -160,6 +160,49 @@ class TestMarkdownStore:
         assert any("adr-9999-bad.md" in path for path, _reason in store.find_malformed())
 
 
+class TestFindMalformedClaim:
+    """The by-id miss asks whether a file named for the id fails to parse (issue-1ccfda8b9c1e)."""
+
+    @staticmethod
+    def _store(tmp_path: Path) -> MarkdownDocumentFileStore:
+        store = MarkdownDocumentFileStore(tmp_path)
+        store.write(_doc())  # adr-0001, parses
+        (tmp_path / "decisions" / "adr-9999-bad.md").write_text(_MALFORMED, encoding="utf-8")
+        (tmp_path / "decisions" / "adr-99999-other.md").write_text(_MALFORMED, encoding="utf-8")
+        return store
+
+    def test_it_names_the_claimant_and_the_problem_on_one_line(self, tmp_path) -> None:
+        claim = self._store(tmp_path).find_malformed_claim("adr-9999")
+        assert claim is not None
+        path, problem = claim
+        assert path == "decisions/adr-9999-bad.md", "the claimant, not its longer-id neighbour"
+        assert "not-a-date" in problem
+        assert "malformed frontmatter in" not in problem, "the caller names the path itself"
+
+    def test_a_yaml_error_reads_as_one_located_line(self, tmp_path) -> None:
+        store = MarkdownDocumentFileStore(tmp_path)
+        text = markdown_format.render(_doc()).replace("title: Auth strategy", 'title: "Auth')
+        (tmp_path / "decisions").mkdir()
+        (tmp_path / "decisions" / "adr-0001-auth.md").write_text(text, encoding="utf-8")
+        claim = store.find_malformed_claim("adr-0001")
+        assert claim is not None
+        _path, problem = claim
+        assert "\n" not in problem
+        assert problem.startswith("while scanning a quoted scalar at line ")
+        assert "; found unexpected end of stream at line " in problem
+
+    @pytest.mark.parametrize("doc_id", ["adr-0001", "adr-0404", "*", "adr-*", "adr-999"])
+    def test_nothing_is_claimed_without_a_broken_file_named_for_the_id(
+        self, tmp_path, doc_id: str
+    ) -> None:
+        """A file that parses is not a claimant; nor is a prefix of a longer id,
+        and an id spelling glob syntax matches by name, not as a pattern."""
+        assert self._store(tmp_path).find_malformed_claim(doc_id) is None
+
+    def test_a_missing_root_claims_nothing(self, tmp_path) -> None:
+        assert MarkdownDocumentFileStore(tmp_path / "missing").find_malformed_claim("x") is None
+
+
 class TestSurvey:
     """`check` reads the corpus once through `survey`; it must answer what the three scans do."""
 

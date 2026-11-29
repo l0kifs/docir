@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
+from docir.config.settings import Settings
 from docir.entry_points.federation import STORES_KEY, resolve_extra
 from docir.entry_points.payload import trim
 from docir.modules.documents.api import DEFAULT_CONTEXT_EXPAND
@@ -67,6 +70,59 @@ _DESTRUCTIVE = {"destructiveHint": True}
 #: shipped, under this same comment; `test_mcp_server.py` now pins the parity.
 _DEFAULT_EXPAND = DEFAULT_CONTEXT_EXPAND
 
+#: What each ``Settings.home_origin`` means, in the words a client reads at the
+#: handshake. Keyed on the one origin concept `config/settings.py` defines and
+#: `docir doctor` reports, never a second vocabulary; an origin missing here is
+#: still named, just without the gloss.
+_ORIGIN_MEANING = {
+    "flag": "chosen with --home",
+    "env": "chosen by DOCIR_HOME",
+    "project": "the project-local .docir/ found above the working directory",
+    "global": "the global default — no .docir/ was found above the working directory",
+}
+
+
+@dataclass(frozen=True)
+class ServedStore:
+    """Which store this server answers for, and how it was chosen.
+
+    Facts about the *process serving these tools*, not about the index, which
+    is why they are added here rather than by a dispatcher command: with the
+    daemon, the dispatcher runs in a process spawned with ``DOCIR_HOME`` set,
+    so its own ``home_origin`` is always ``env`` — it cannot tell a project
+    store from a global fallback. This process resolved the home, so it is the
+    one that can say (issue-29f4b96efdaa).
+    """
+
+    home: Path
+    #: ``Settings.home_origin``: ``flag`` | ``env`` | ``project`` | ``global``.
+    origin: str
+    #: ``Settings.global_fallback_warning()`` — the sentence the CLI prints on
+    #: stderr, or ``""`` when the store is not an unintended global fallback.
+    warning: str = ""
+
+    @classmethod
+    def of(cls, settings: Settings) -> ServedStore:
+        """Read off resolved settings — once, since a server keeps its CWD."""
+        return cls(
+            home=settings.home,
+            origin=settings.home_origin,
+            warning=settings.global_fallback_warning(),
+        )
+
+    def fields(self) -> dict[str, str]:
+        """The keys ``docir doctor`` reports the same facts under, plus the warning."""
+        named = {"home": str(self.home), "home_origin": self.origin}
+        return {**named, "warning": self.warning} if self.warning else named
+
+    def sentence(self) -> str:
+        """The handshake's opening line: the store, and why it is this one."""
+        meaning = _ORIGIN_MEANING.get(self.origin, self.origin)
+        return (
+            f"This server reads and writes the docir store at {self.home} "
+            f"({self.origin}: {meaning})."
+        )
+
 
 class _Gateway:
     """Runs one command through the executor and shapes the reply for a tool.
@@ -77,8 +133,9 @@ class _Gateway:
     (``--no-daemon``) behave the same way rather than differently.
     """
 
-    def __init__(self, executor: RequestExecutor) -> None:
+    def __init__(self, executor: RequestExecutor, store: ServedStore) -> None:
         self._executor = executor
+        self._store = store
         self._lock = threading.Lock()
 
     def __call__(self, command: str, payload: dict[str, object]) -> object:
@@ -103,6 +160,27 @@ class _Gateway:
         """A command whose result is a list of objects."""
         return cast(list[dict[str, Any]], self(command, payload))
 
+    def write(self, command: str, payload: dict[str, object]) -> dict[str, Any]:
+        """A command that writes the store's files, stamped with which store.
+
+        ``store`` is filled the way the CLI's ``with_store`` fills it — only
+        when the reply names none — because a document's ``path`` is relative
+        to the store, and in a repository nobody ran ``docir init`` in it reads
+        as repo-local while the file lands in the user's home directory. The
+        ``warning`` rides on the result, not on an error: the global store is a
+        legitimate default, so the write succeeded and must say so, but the CLI
+        prints this sentence on every such write and a client reads no stderr.
+        """
+        result = self.one(command, payload)
+        stamped = {"store": str(self._store.home), **result}
+        if self._store.warning:
+            stamped["warning"] = self._store.warning
+        return stamped
+
+    def status(self) -> dict[str, Any]:
+        """``store_status`` plus the facts only this process can supply."""
+        return {**self.one("store_status", {}), **self._store.fields()}
+
 
 def build_mcp_server(
     executor: RequestExecutor,
@@ -110,6 +188,7 @@ def build_mcp_server(
     describe_schema: Callable[[], dict[str, object]],
     diagnose: Callable[[], dict[str, object]],
     version: str,
+    store: ServedStore,
     unavailable: str = "",
     release_notice: str = "",
 ) -> FastMCP:
@@ -132,11 +211,18 @@ def build_mcp_server(
     first failing call, because instructions are read at the handshake: an agent
     that has to call a tool to discover the store is unreadable has already
     written its plan around tools that cannot work.
+
+    ``store`` names the store for the same reason, and for every store rather
+    than only a broken one: a project store and the global fallback otherwise
+    produce byte-identical instructions, so a client following them writes a
+    repository's decisions where its team never sees them (issue-29f4b96efdaa).
     """
     mcp: FastMCP = FastMCP(
-        name="docir", instructions=_instructions(unavailable, release_notice), version=version
+        name="docir",
+        instructions=_instructions(store, unavailable, release_notice),
+        version=version,
     )
-    run = _Gateway(executor)
+    run = _Gateway(executor, store)
 
     _register_read_tools(mcp, run, describe_schema=describe_schema, diagnose=diagnose)
     _register_write_tools(mcp, run)
@@ -146,7 +232,7 @@ def build_mcp_server(
     return mcp
 
 
-def _instructions(unavailable: str, release_notice: str = "") -> str:
+def _instructions(store: ServedStore, unavailable: str, release_notice: str = "") -> str:
     """The usual instructions, plus whatever the client has to know up front.
 
     The store error goes in front rather than instead: the surface is still
@@ -163,8 +249,19 @@ def _instructions(unavailable: str, release_notice: str = "") -> str:
     body-less skeletons to protect. It goes *after* the store error and before
     the surface: an unopenable store is the more urgent of the two, and is often
     the same news told properly.
+
+    **The store comes first of all**, and its global-fallback warning with it:
+    every other line is about how to use tools whose writes land there, so a
+    reader that stops early must still have read where. The warning is the
+    CLI's own sentence (``Settings.global_fallback_warning``), so the two
+    transports cannot word it differently.
     """
-    parts = []
+    parts = [store.sentence()]
+    if store.warning:
+        parts[0] += (
+            f"\n\nWARNING: {store.warning} Every write tool's result repeats this as "
+            "`warning`; tell the user before writing project documents here."
+        )
     if unavailable:
         parts.append(
             f"THIS STORE CANNOT BE OPENED: {unavailable}\n\n"
@@ -496,6 +593,10 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
         caller. The write is refused outright on an unknown type, an undeclared
         status, an unregistered tag or a `related` id that does not exist.
 
+        The result names the `store` the file landed in — `path` is relative to
+        it. A `warning` means that store is the global default reached from a
+        git repository with no `.docir/`: the write succeeded, outside the repo.
+
         Args:
             type: A type from `docir_schema` (e.g. "decision").
             title: One line, the document's name.
@@ -516,7 +617,7 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
             wait_embeddings: Block until the vector is computed. Only needed
                 when the very next call is a `docir_context` that must find it.
         """
-        return run.one(
+        return run.write(
             "add",
             {
                 "type": type,
@@ -561,9 +662,12 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
         Every edit but `replace_body` is applied to the document as it is on
         disk, so it composes with an out-of-band change. `replace_body` throws
         the on-disk body away, so it needs `force` every time, and is refused
-        outright — `force` or not — if the file has changed since it was
-        indexed. Prefer `append_section` / `replace_section`; at most one body
-        edit mode per call, and `body` with none is refused rather than dropped.
+        outright — `force` or not — if the file changed since docir last
+        returned it in full or wrote it (a hand edit, a merge, a pull), even
+        after the daemon re-indexed it. `docir_get` it again (not with
+        `section`) and the refusal clears. Prefer `append_section` /
+        `replace_section`; at most one body edit mode per call, and `body` with
+        none is refused rather than dropped.
 
         Args:
             doc_id: The document to edit.
@@ -645,7 +749,7 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
             payload["append_section"] = [append_section, body or ""]
         if replace_section is not None:
             payload["replace_section"] = [replace_section, body or ""]
-        return run.one("update", payload)
+        return run.write("update", payload)
 
     @mcp.tool
     def docir_archive(doc_id: str) -> dict[str, Any]:
@@ -657,7 +761,7 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
         Args:
             doc_id: The document to archive.
         """
-        return run.one("archive", {"doc_id": doc_id})
+        return run.write("archive", {"doc_id": doc_id})
 
     @mcp.tool
     def docir_unarchive(doc_id: str) -> dict[str, Any]:
@@ -666,7 +770,7 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
         Args:
             doc_id: The document to restore.
         """
-        return run.one("unarchive", {"doc_id": doc_id})
+        return run.write("unarchive", {"doc_id": doc_id})
 
     @mcp.tool(annotations=_DESTRUCTIVE)
     def docir_delete(doc_id: str, force: bool = False) -> dict[str, Any]:
@@ -686,7 +790,7 @@ def _register_write_tools(mcp: FastMCP, run: _Gateway) -> None:
             doc_id: The document to delete.
             force: Also strip the inbound edges. Cannot be undone.
         """
-        return run.one("delete", {"doc_id": doc_id, "force": force})
+        return run.write("delete", {"doc_id": doc_id, "force": force})
 
 
 def _register_tag_tools(mcp: FastMCP, run: _Gateway) -> None:
@@ -701,7 +805,7 @@ def _register_tag_tools(mcp: FastMCP, run: _Gateway) -> None:
             key: The tag key (lowercase, dash-separated).
             description: What the tag means — this is the vocabulary's contract.
         """
-        return run.one("tag_add", {"key": key, "description": description})
+        return run.write("tag_add", {"key": key, "description": description})
 
     @mcp.tool
     def docir_tag_rename(old: str, new: str, merge: bool = False) -> dict[str, Any]:
@@ -712,7 +816,7 @@ def _register_tag_tools(mcp: FastMCP, run: _Gateway) -> None:
             new: The replacement key.
             merge: Allow `new` to already exist, folding the two together.
         """
-        return run.one("tag_rename", {"old": old, "new": new, "merge": merge})
+        return run.write("tag_rename", {"old": old, "new": new, "merge": merge})
 
     @mcp.tool(annotations=_DESTRUCTIVE)
     def docir_tag_remove(key: str, force: bool = False) -> dict[str, Any]:
@@ -725,7 +829,7 @@ def _register_tag_tools(mcp: FastMCP, run: _Gateway) -> None:
             key: The tag to remove.
             force: Also strip the tag from the documents using it.
         """
-        return run.one("tag_remove", {"key": key, "force": force})
+        return run.write("tag_remove", {"key": key, "force": force})
 
 
 def _register_maintenance_tools(mcp: FastMCP, run: _Gateway) -> None:
@@ -849,12 +953,18 @@ def _register_maintenance_tools(mcp: FastMCP, run: _Gateway) -> None:
         `store_format_supported` to know whether that docir can open this store
         — the alternative is running the experiment and reading a parse error.
 
-        It says nothing about the corpus; `docir_check` owns that. The rest of
-        `docir doctor` — the daemon, this shell's environment variables, which
-        store the working directory resolved to — is not askable here: those
-        are facts about the client process, and this one runs in the daemon.
+        It names the store: `home` is its path and `home_origin` how it was
+        chosen — `flag` (--home), `env` (DOCIR_HOME), `project` (a `.docir/`
+        above the server's working directory) or `global` (the `~/.docir`
+        default). A `warning` appears when that default was reached from inside
+        a git repository with no `.docir/`: writes then land outside the
+        repository, where its team and its history never see them.
+
+        It says nothing about the corpus; `docir_check` owns that. For the rest
+        of the environment — the daemon, the environment variables — call
+        `docir_doctor`.
         """
-        return run.one("store_status", {})
+        return run.status()
 
     @mcp.tool
     def docir_check_fix() -> dict[str, Any]:
@@ -890,7 +1000,7 @@ def _register_maintenance_tools(mcp: FastMCP, run: _Gateway) -> None:
         read it, so no review state moves; drift is reported from this run
         onward, and what moved before it is not recoverable.
         """
-        return run.one("repair", {})
+        return run.write("repair", {})
 
     @mcp.tool(annotations=_READ_ONLY)
     def docir_lint() -> list[dict[str, Any]]:

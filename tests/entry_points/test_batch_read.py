@@ -28,7 +28,7 @@ from docir.config.settings import Settings
 from docir.entry_points.cli.app import app
 from docir.entry_points.composition import Container, InProcessExecutor
 from docir.entry_points.dispatch import Dispatcher
-from docir.entry_points.mcp.server import build_mcp_server
+from docir.entry_points.mcp.server import ServedStore, build_mcp_server
 from docir.modules.documents.api import describe_schema, load_schema
 from docir.platform.errors import DocirError, ValidationError
 
@@ -275,6 +275,7 @@ class TestMcp:
             describe_schema=lambda: describe_schema(load_schema(settings.schema_path)),
             diagnose=lambda: {"ok": True, "findings": []},
             version="0.0.0-test",
+            store=ServedStore.of(settings),
         )
 
     def _call(self, server, args: dict[str, Any]) -> Any:

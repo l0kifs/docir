@@ -11,7 +11,7 @@ import re
 from collections.abc import Collection, Sequence
 from datetime import date
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
@@ -136,6 +136,29 @@ class SqlAlchemyDocumentRepository(DocumentRepository):
         tags = self._tags_for(doc_id)
         related = self._related_for(doc_id)
         return _to_document(row, tags, related, self._code_for(doc_id))
+
+    def acknowledged(self, doc_id: str) -> str | None:
+        return self._session.scalar(
+            select(DocumentRow.acknowledged_hash).where(DocumentRow.id == doc_id)
+        )
+
+    def acknowledge(self, doc_id: str, content_hash: str) -> None:
+        self._session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == doc_id)
+            .values(acknowledged_hash=content_hash)
+            .execution_options(synchronize_session=False)
+        )
+
+    def carry_acknowledgement(self, doc_id: str, *, read: str, written: str) -> None:
+        # One conditional statement: the condition is the whole rule, and it
+        # cannot then be evaluated against a row read before another write.
+        self._session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == doc_id, DocumentRow.acknowledged_hash == read)
+            .values(acknowledged_hash=written)
+            .execution_options(synchronize_session=False)
+        )
 
     def exists(self, doc_id: str) -> bool:
         return self._session.get(DocumentRow, doc_id) is not None

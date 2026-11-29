@@ -28,7 +28,7 @@ UnitOfWorkFactory = Callable[[], UnitOfWork]
 
 
 def drain_dirty(uow_factory: UnitOfWorkFactory, embedder: Embedder) -> DrainResult:
-    """Recompute every dirty document's vectors in one transaction.
+    """Recompute every dirty document's vectors, one transaction per document.
 
     Two vectors per document, not one: the document vector over title +
     description + body, and one vector per section (adr-927aa43d9635). The document
@@ -43,6 +43,19 @@ def drain_dirty(uow_factory: UnitOfWorkFactory, embedder: Embedder) -> DrainResu
     drained and the vectors that cost, which is ``1 + sections`` each. A dirty
     row whose document has vanished is dropped so it cannot wedge the queue
     forever, and counts as neither.
+
+    **The model runs outside any write transaction** (issue-88d8fcb20296). The
+    whole queue used to be one transaction, so from the first vector written
+    to the commit the drain held SQLite's write lock through every inference
+    after it: 2m38s for this repository's 270 documents on a freshly built
+    index, during which every daemon request waited out the five-second busy
+    timeout and died with ``database is locked``. The client used to hide that
+    by killing the daemon and resending — the resend that duplicated an
+    ``add`` — which also threw the whole drain away. Each document is now
+    embedded first and written after, under the lock, and only if its inputs
+    still hash to what was embedded: a document edited while the model ran
+    keeps its flag for the next drain instead of receiving stale vectors. A
+    drain that is stopped keeps every document it finished.
 
     **A document whose inputs are unchanged is skipped, not re-embedded**
     (issue-77dd42e3a03a). Being on the queue means something asked for a
@@ -62,43 +75,64 @@ def drain_dirty(uow_factory: UnitOfWorkFactory, embedder: Embedder) -> DrainResu
     vectors = 0
     model_id = embedder.model_id
     with uow_factory() as uow:
-        for doc_id in uow.embeddings.dirty_ids(model_id):
-            document = uow.documents.get(doc_id)
-            if document is None:
-                uow.embeddings.remove(doc_id)
-                uow.chunks.remove(doc_id)
-                continue
-            expected = document.embedding_chunks()
-            digest = _input_digest(document, model_id)
-            if digest == uow.embeddings.get_input_digest(doc_id) and uow.chunks.count(
-                doc_id
-            ) == len(expected):
-                # Everything the model reads is what it read last time, and it
-                # is deterministic, so the vectors it would write are the ones
-                # already there. Clearing the flag is the whole of the work.
-                #
-                # The chunk count is not redundant with the digest: chunks live
-                # in their own table and are dropped by their own calls, so a
-                # document whose set was removed carries a digest that still
-                # matches and would otherwise never be rebuilt — which is what
-                # `reindex` after a chunk wipe exists to repair.
-                uow.embeddings.clear_dirty(doc_id)
-                continue
-            uow.embeddings.set_vector(
-                doc_id,
-                embedder.embed(document.embedding_text()),
-                model_id,
-                input_digest=digest,
-            )
-            chunks = _chunks_for(document, embedder)
-            uow.chunks.replace(doc_id, chunks, model_id)
+        dirty = list(uow.embeddings.dirty_ids(model_id))
+    for doc_id in dirty:
+        with uow_factory() as uow:
+            written = _drain_one(uow, embedder, doc_id)
+        if written is not None:
             documents += 1
-            # The document's own vector plus one per section — counted from what
-            # was written rather than from `embedding_chunks()`, so a splitter
-            # change cannot make the report and the index disagree.
-            vectors += 1 + len(chunks)
-        uow.commit()
+            vectors += written
     return DrainResult(documents=documents, vectors=vectors)
+
+
+def _drain_one(uow: UnitOfWork, embedder: Embedder, doc_id: str) -> int | None:
+    """Bring one document's vectors current; the vectors written, or ``None``.
+
+    Nothing is written before the model has run, so the reads here take no
+    lock and the inference holds none.
+    """
+    model_id = embedder.model_id
+    document = uow.documents.get(doc_id)
+    if document is None:
+        uow.lock()
+        uow.embeddings.remove(doc_id)
+        uow.chunks.remove(doc_id)
+        uow.commit()
+        return None
+    expected = document.embedding_chunks()
+    digest = _input_digest(document, model_id)
+    if digest == uow.embeddings.get_input_digest(doc_id) and uow.chunks.count(doc_id) == len(
+        expected
+    ):
+        # Everything the model reads is what it read last time, and it
+        # is deterministic, so the vectors it would write are the ones
+        # already there. Clearing the flag is the whole of the work.
+        #
+        # The chunk count is not redundant with the digest: chunks live
+        # in their own table and are dropped by their own calls, so a
+        # document whose set was removed carries a digest that still
+        # matches and would otherwise never be rebuilt — which is what
+        # `reindex` after a chunk wipe exists to repair.
+        uow.lock()
+        uow.embeddings.clear_dirty(doc_id)
+        uow.commit()
+        return None
+    vector = embedder.embed(document.embedding_text())
+    chunks = _chunks_for(document, embedder)
+    # The lock, then a second look: the model ran with no lock held, so the
+    # document may have moved meanwhile, and vectors for the old text written
+    # under a cleared flag would never be recomputed.
+    uow.lock()
+    current = uow.documents.get(doc_id)
+    if current is None or _input_digest(current, model_id) != digest:
+        return None
+    uow.embeddings.set_vector(doc_id, vector, model_id, input_digest=digest)
+    uow.chunks.replace(doc_id, chunks, model_id)
+    uow.commit()
+    # The document's own vector plus one per section — counted from what
+    # was written rather than from `embedding_chunks()`, so a splitter
+    # change cannot make the report and the index disagree.
+    return 1 + len(chunks)
 
 
 class _Chunkable(Protocol):

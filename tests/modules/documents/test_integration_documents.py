@@ -286,6 +286,95 @@ class TestMissingIdNamesAnEmptyIndex:
         assert "## Notes" in view["body"]
 
 
+class TestMissingIdNamesAnUnparseableClaimant:
+    """A miss on an id whose file does not parse says so (issue-1ccfda8b9c1e).
+
+    `reindex` skips a file it cannot parse, so the index has no row for it and
+    every read treats it as absent — by design. The miss used to be worded like
+    an id that never existed, and the natural next step for a reader holding
+    the id from a commit is `docir add`: a second document beside the broken
+    one. The message names the file, the parse problem and the fix instead,
+    with the same exception, exit code and `no document with id` prefix.
+    """
+
+    PATH = "decisions/adr-0001-auth-strategy.md"
+
+    @classmethod
+    def _break(cls, settings: Settings, dispatcher: Dispatcher) -> None:
+        """The hand edit from the report — an unclosed quote — then the reindex
+        that drops the document from the index."""
+        path = settings.docs_root / cls.PATH
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("title: Auth strategy", 'title: "Auth strategy'), "utf-8")
+        assert dispatcher.dispatch("reindex", {})["documents_skipped"] == 1
+
+    def _assert_names_the_claimant(self, message: str) -> None:
+        assert message.startswith("no document with id 'adr-0001'"), "the miss is still stated"
+        assert f"docs/{self.PATH} claims that id but does not parse" in message
+        assert "while scanning a quoted scalar at line" in message, "the problem, located"
+        assert "<unicode string>" not in message, "PyYAML's stream name is noise"
+        assert "docir reindex" in message and "docir check" in message, "and the fix"
+        assert "\n" not in message, "one line, so the batch `missing` entry stays one"
+
+    @pytest.mark.parametrize(
+        ("command", "payload"),
+        [
+            ("get", {"doc_id": "adr-0001"}),
+            ("get", {"doc_id": "adr-0001", "section": "Context"}),
+            ("update", {"doc_id": "adr-0001", "set_description": "x"}),
+            ("archive", {"doc_id": "adr-0001"}),
+            ("unarchive", {"doc_id": "adr-0001"}),
+            ("delete", {"doc_id": "adr-0001", "force": True}),
+        ],
+    )
+    def test_every_by_id_command_names_the_file(
+        self, seeded: Dispatcher, settings: Settings, command: str, payload: dict[str, object]
+    ) -> None:
+        self._break(settings, seeded)
+        with pytest.raises(DocumentNotFoundError) as raised:
+            seeded.dispatch(command, payload)
+        self._assert_names_the_claimant(str(raised.value))
+
+    def test_the_batch_read_carries_it_in_missing(
+        self, seeded: Dispatcher, settings: Settings
+    ) -> None:
+        """Which entry carries it, not just that one does: the id nothing claims
+        beside it keeps the bare miss, and the document that parses still reads."""
+        self._break(settings, seeded)
+        batch = seeded.dispatch("get", {"doc_ids": ["adr-0001", "adr-0404", "issue-0001"]})
+        assert [view["id"] for view in batch["documents"]] == ["issue-0001"]
+        by_ref = {entry["ref"]: entry["error"] for entry in batch["missing"]}
+        assert sorted(by_ref) == ["adr-0001", "adr-0404"]
+        self._assert_names_the_claimant(by_ref["adr-0001"])
+        assert by_ref["adr-0404"] == "no document with id 'adr-0404'"
+
+    def test_the_only_file_in_the_store_is_named_not_the_empty_index(
+        self, dispatcher: Dispatcher, settings: Settings
+    ) -> None:
+        """With one file, skipping it empties the index, and the empty-index
+        branch sent the reader to `docir reindex` — which skips it again."""
+        dispatcher.dispatch(
+            "add", {"type": "decision", "title": "Auth strategy", "description": "d"}
+        )
+        self._break(settings, dispatcher)
+        with pytest.raises(DocumentNotFoundError) as raised:
+            dispatcher.dispatch("get", {"doc_id": "adr-0001"})
+        self._assert_names_the_claimant(str(raised.value))
+        assert "the index holds nothing" not in str(raised.value)
+
+    def test_the_repair_the_message_names_brings_it_back(
+        self, seeded: Dispatcher, settings: Settings
+    ) -> None:
+        self._break(settings, seeded)
+        path = settings.docs_root / self.PATH
+        path.write_text(
+            path.read_text("utf-8").replace('title: "Auth strategy', "title: Auth strategy"),
+            "utf-8",
+        )
+        seeded.dispatch("reindex", {})
+        assert seeded.dispatch("get", {"doc_id": "adr-0001"})["title"] == "Auth strategy"
+
+
 class TestDiskDivergenceScoping:
     """Only `--replace-body` is blocked when the file diverged (states issue-be95d3e242a3).
 

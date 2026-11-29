@@ -163,7 +163,10 @@ enough to stop a wrong edit and never enough to argue with.
 - Ids come from the `id_sequences` counter in **one atomic upsert**, never from scanning files;
   `reindex` restores the counter, and two backstops refuse a create onto a taken id.
 - The `disk_diverged` guard covers `--replace-body` only — every other edit composes with an
-  out-of-band change, so widening it would fail writes that lose nothing.
+  out-of-band change, so widening it would fail writes that lose nothing. It compares the file
+  with `acknowledged_hash` (what docir last wrote or `get` returned in full), never with the
+  index the watcher keeps catching up; no rebuild advances it, and mechanical rewrites only
+  carry it.
 - A `Document` holds each tag, glob and identical edge **once**; a file repeating one otherwise
   disagrees with its index for good.
 - **Only a content edit may move `updated`.** A mechanical rewrite must not, or it launders the
@@ -265,6 +268,8 @@ enough to stop a wrong edit and never enough to argue with.
   the ~104-char `AF_UNIX` limit.
 - Connect and reply are timed separately and raise **different** exceptions: a refused connect is
   retried, an unanswered reply is never resent. Do not collapse either pair.
+- A request the daemon acknowledged is never resent, even when it crashed; one refused
+  unexecuted because its index file was replaced is resent to a fresh daemon.
 - The daemon keepalives while a request runs, so the reply timeout bounds **silence, not work** —
   a slow corpus is never answered with a bigger number.
 - The daemon watches `docs/` and reindexes what changes; the watcher and the socket server share

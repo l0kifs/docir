@@ -174,10 +174,19 @@ class TagService:
                     continue
                 # dict.fromkeys dedupes while preserving order: a document
                 # carrying BOTH tags must end up with one `new`, not two.
-                new_tags = tuple(dict.fromkeys(new if t == old else t for t in document.tags))
-                updated = document.with_updates(tags=new_tags)
+                # Rewritten from the file, not the index row: a body edited by
+                # hand and not yet re-indexed must survive a tag rename.
+                on_disk = self._file_store.read(document.path) if document.path else document
+                new_tags = tuple(dict.fromkeys(new if t == old else t for t in on_disk.tags))
+                updated = on_disk.with_updates(tags=new_tags)
                 self._file_store.write(updated)
                 uow.documents.save(updated)
+                # docir's own write, reporting ids rather than bodies: a caller
+                # who had seen the file keeps that acknowledgement across the
+                # tag change, and nobody is granted one they never had.
+                uow.documents.carry_acknowledgement(
+                    document.id, read=on_disk.content_hash(), written=updated.content_hash()
+                )
                 uow.search.index(updated)
                 rewritten.append(document.id)
             self._sync_file(uow)
@@ -206,10 +215,15 @@ class TagService:
                     f"(use --force to strip it from those documents)"
                 )
             for document in referencing:
-                new_tags = tuple(t for t in document.tags if t != key)
-                updated = document.with_updates(tags=new_tags)
+                # From the file, as `rename` does.
+                on_disk = self._file_store.read(document.path) if document.path else document
+                new_tags = tuple(t for t in on_disk.tags if t != key)
+                updated = on_disk.with_updates(tags=new_tags)
                 self._file_store.write(updated)
                 uow.documents.save(updated)
+                uow.documents.carry_acknowledgement(
+                    document.id, read=on_disk.content_hash(), written=updated.content_hash()
+                )
                 uow.search.index(updated)
             uow.tags.delete(key)
             self._sync_file(uow)

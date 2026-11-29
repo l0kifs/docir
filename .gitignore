@@ -233,3 +233,6 @@ examples/.workspace/
 /LAUNCH-PLAN.md
 /LAUNCH-DRAFTS.md
 /.claude/rules/managed/proposal-check.md
+
+# Git worktrees Claude Code sessions and agents create — separate checkouts, never project files.
+/.claude/worktrees/

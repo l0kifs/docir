@@ -10,7 +10,9 @@ rationale lives in docir's own store, which is the point of the project.
 - **[Ideas](https://github.com/l0kifs/docir/discussions/categories/ideas)** — a change you
   are weighing, before it is a proposal.
 - **[Issues](https://github.com/l0kifs/docir/issues)** — a reproducible bug, or work that has
-  already been agreed on.
+  already been agreed on. The forms ask for a severity and a category on the
+  [triage ladder](.claude/rules/issue-triage.md); your rating is a first read, and triage may
+  change it.
 
 If you are unsure, start a discussion; it is easy to promote once there is a reproduction.
 

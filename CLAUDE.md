@@ -63,6 +63,11 @@ uv run pytest --cov=docir --cov-fail-under=90          # tests + coverage (curre
   most tests never touch a model, and anything about the model's *token window* cannot be tested
   that way: the hashing embedder has no window at all. Tests that need the real one are marked
   `slow` and clear the env var (`tests/modules/documents/test_chunked_retrieval.py`).
+- **Every open GitHub issue carries an issue type, a category and a business severity**
+  ([`.claude/rules/issue-triage.md`](.claude/rules/issue-triage.md) — read it before you
+  file, rate or edit one).
+  `uv run python scripts/check_issues.py <number>` after filing or editing one; with no number
+  it sweeps every open issue. It reads GitHub, so it is deliberately not a CI gate.
 
 ## Architecture
 

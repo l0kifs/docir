@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.5] - 2026-11-29
+
+### Changed
+
+- **A report drafted by the `docir-feedback` skill opens with a triage table.** The draft
+  body now starts with `| Area | Severity | Category | Build | Found |`, rated on the ladder
+  published in `.claude/rules/issue-triage.md`, plus one `Why <severity>:` line for a
+  `critical` or `high` report. A body filed with `--body-file` bypasses the issue form, so
+  this is what carries the form's triage fields. Run `docir agent update` to pick it up.
+
 ### Fixed
 
 - **A miss on a document whose file will not parse names the file** (issue-1ccfda8b9c1e).
@@ -3116,7 +3126,8 @@ truth, the index is a rebuildable compile artifact.
 - **Modular DDD architecture** — vertical bounded-context modules (`documents`, `tags`,
   `indexing`, `agents`) over a shared `platform`, with boundaries enforced by `tach` in CI.
 
-[Unreleased]: https://github.com/l0kifs/docir/compare/v0.30.4...HEAD
+[Unreleased]: https://github.com/l0kifs/docir/compare/v0.30.5...HEAD
+[0.30.5]: https://github.com/l0kifs/docir/compare/v0.30.4...v0.30.5
 [0.30.4]: https://github.com/l0kifs/docir/compare/v0.30.3...v0.30.4
 [0.30.3]: https://github.com/l0kifs/docir/compare/v0.30.2...v0.30.3
 [0.30.2]: https://github.com/l0kifs/docir/compare/v0.30.1...v0.30.2
